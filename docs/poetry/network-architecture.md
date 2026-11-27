@@ -3,6 +3,8 @@
 > 只写唐诗这条线的进程、端口、域名、边界。别人的产品（陪伴 / 简历 / 浏览器 agent 等）
 > 不在本架构内——它们跑在同一批机器上，但**不是唐诗的服务**，写架构时不要把它们算进来。
 > agent 那一层的定案单独在 [`agents.md`](agents.md)。
+> **要动手部署的看 [`target-topology.md`](target-topology.md)**——机器/域名/路由/进程/顺序
+> 一张定稿；本文是它的证据与实测记录。
 
 ## 三台机器（此前文档只写了两台，这是错的）
 
@@ -23,7 +25,8 @@
 | └ `vvv-poetry` 模块 | 同上 | 同上 | **已装配**（`coverage` 200） |
 | └ `vvv-student` 模块 | 同上 | 同上 | **未装配**（`student.enabled` 不在服务器 yml）→ 该路径落宿主兜底 |
 | 讲诗 agent（`student_agent`） | `:8765` | 未在服务器 | **没有进程**（实测连不上）；上线后只作为 PWA 同源 `/agent/v1/**` |
-| 内容生产 agent（bff/worker/domain-mcp/deerflow-gateway/redis） | `:8100/:8102/:8101/:8001` | 只在开发机 compose | **没有在服务器部署**（四个端口在两个公网 IP 上全部连不上）；**永久不给公网入口** |
+| 内容生产 agent（bff/worker/domain-mcp/deerflow-gateway/redis） | `:8100/:8102/:8101/:8001` | 只在开发机 compose | **没有在服务器部署**（四个端口在两个公网 IP 上全部连不上）；**只有 `:8100` 的 BFF 经网关有一个域名**（`studio.sspacee.com`，见下），其余三个端口永久无入口 |
+| Studio 审阅台静态 SPA（「老师端」） | — | 未上传 | 网关 `/home/file/poetry-studio/current/dist` 还没东西（vhost 已备好未放） |
 | PWA 静态产物 | — | 未上传 | 网关的 `/home/file/poetry/current/dist` 还没东西（vhost 也还没放） |
 | 场景 bundle / 素材 | — | 应用机磁盘（`student.bundle.root` / `student.asset.root`） | bundle 未配置 → `BundleStore` 明确 503（代码里 `Unavailable`） |
 
@@ -38,6 +41,17 @@
 | `http://64.32.22.150:8888/api/poetry/v1/**`（及 `104.160.191.87`） | `200` | **明文、公网、无白名单**——见下面「我的两个暴露问题」 |
 | `https://poetry.sspacee.com/**` | 80 `404`、443 握手失败 | DNS 已到网关（三家公共 resolver 一致），vhost 与 SAN 都还没做 |
 | `https://api.sspacee.com/**` | 同上 | DNS 已到网关，`vpn.conf` 的 `server_name` 已加该名但**还没放上网关** |
+| `https://studio.sspacee.com/**`（Studio 审阅台，「老师端」） | **无 A 记录**（2026-11-26 实测 dig 空） | 定案：单独域名走网关 → BFF `:8100`。三步都没做：加 DNS、进 SAN、放 vhost；且必须先填 snippets 里的来源白名单（按 `deny all;` 发布）并先起 agent-bff |
+
+## 域名分工（2026-11-26 定案；一个都不新申请，五个已有名各司一职）
+
+| 域名 | 给谁 | 打到哪 | 状态 |
+|---|---|---|---|
+| `api.ok123find.top` | 现网唯一 API 通路（历史名） | 网关 → `/vvv/…` → 应用机 jar :8888 | 活着，不动 |
+| `poetry.sspacee.com` | **学生端** PWA + 同源 API | 网关读盘 + 反代 jar :8888 | DNS 已到网关；缺 vhost + SAN |
+| `api.sspacee.com` | API 别名（换域名不改客户端） | 同 `vpn.conf` 那组路由 | DNS 已到网关；缺 vhost + SAN |
+| `studio.sspacee.com` | **老师端 = Poetry Studio 审阅台**（人工审阅/发布） | 网关 → agent-bff :8100（**不直连 jar 写侧**） | 无 DNS；vhost 已备好未放 |
+| `mysql.sspacee.com` | 库机 MySQL 的解析名，不对外服务 HTTP | — | 已解析；待收 :6666 |
 
 ## 读边界与写边界的实测形状（无 token）
 

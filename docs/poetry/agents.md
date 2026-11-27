@@ -3,7 +3,9 @@
 > 唐诗这条线只有**两个** agent：一个产内容（草稿），一个在学生端讲诗。
 > 别的 agent（陪伴、简历产品里的、浏览器扩展里的）跑在同一批机器上，但**不是唐诗的服务**，
 > 不在本架构内——它们的路由、上游、域名不由唐诗的文档规定。此前这份文档把它们列进来过，
-> 已删除。架构主体见 [`network-architecture.md`](network-architecture.md)。
+> 已删除。架构主体见 [`network-architecture.md`](network-architecture.md)；
+> **部署照着 [`target-topology.md`](target-topology.md) 做**（Studio 的 API 前缀是
+> `/api/poetry/v1/agent/**`——**不存在 `/api/studio/v1`**，别按想象配）。
 
 ## 1. 内容生产 agent（Poetry Studio 那一支）
 
@@ -19,9 +21,24 @@
 
 线上状态：**没有部署**。两个公网 IP 上 `8100 / 8101 / 8102 / 8001` 实测全部连不上。
 
-入口定案：**不给任何公网域名**（`agent-poetry.sspacee.com` 已从证书脚本删除，别加回来）。
-理由不是「还没起进程」，而是写边界本身——它只能通过 Java 的 DRAFT 通道写，人审是唯一出路；
-给它一个公网入口等于多一个可被打的写侧大门。远端要用 Poetry Studio 就走 SSH 隧道到 `:8100`。
+入口定案（**2026-11-26 修订**）：这一支的 Web 入口 **Poetry Studio 审阅台**给用户拍板的
+`studio.sspacee.com`（单独域名走网关），vhost 与路由见 `deploy/nginx/studio.sspacee.conf` +
+`deploy/nginx/snippets-studio-routes.conf`。**推翻的是「不给域名」，不是「不设边界」**——
+下面四条不全部成立就继续用 SSH 隧道（snippets 里的来源白名单按 `deny all;` 发布，
+不填 `allow` 谁都进不去，包括你）：
+
+1. DNS：`studio.sspacee.com` **尚无 A 记录**（2026-11-26 实测 dig 空）→ 加 `8.217.122.83`；
+2. 证书：先重签把该名带进 SAN（`certbot.sh` 的 `DOMAINS` 已加；现网另有
+   `api.ok124find.top`/`book.ok123find.top` 两个别人的名必须一起带上）；
+3. 来源：nginx `allow` 审阅人出口 IP，其余 403——**这一道不能拿「BFF 要登录」代替**；
+4. 进程：`agent-bff` 只绑 `127.0.0.1:8100`，公网只能经这个 vhost 进；上游按定案与
+   `poetry-domain-mcp` 同机（唯一 Java 出入口，别拆到第三台）。
+
+写边界本身没变：它只能通过 Java 的 DRAFT 通道写，人审是唯一出路；
+Java 的 `studio`/`review`/`agent-orchestration` 三组路由**不对公网直开**
+（公网只到 BFF 的 `/api/poetry/v1/agent/**`，再经 mcp 内部拨 Java）。
+另：`agent-poetry.sspacee.com` 这个**旧名**仍在删除名单里，别加回来——要用的名字是
+`studio.sspacee.com`，两者不是同一个 vhost。
 
 它调 Java 用的路由（实测存在的形状，`PoetryAgentController` / `PoetryStudioRead/WriteController`）：
 
