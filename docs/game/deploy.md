@@ -22,20 +22,20 @@ systemctl status nginx           # 二进制沿用 /root/local/nginx-1.24.0（�
   慢客户端缓冲溢出即断开（走正常重连恢复）。
 - **WS 心跳**：独立线程 `game-ws-ping`，`game.ws.pingMs=25000`（0=关，不建议），半开连接自动回收。
 - **token 滑动续期**：游戏侧鉴权成功即 EXPIRE 重置 24h（活跃不掉线，闲置 24h 过期回登录页）。
-- **allowed-origins**（bootstrap.yml）：`https://api.ok123find.top,https://localhost,https://game.ok123find.top`。
+- **allowed-origins**（bootstrap.yml）：`https://api.sspacee.com,https://localhost,https://game.sspacee.com`。
 
 jar 在 `/home/web/work/testserverV/vvv-link/target/`（旧包备份 `.bak-20261123`）。换包流程：
 
 ```bash
 # 本地：mvn package -DskipTests → scp 到 /home/web/work/testserverV/vvv-link-new.jar
 # 服务器：mv 换名（保备份）→ chown web:web → systemctl restart vvv-link
-curl -s https://api.ok123find.top/vvv/api/game/v1/health   # 期望 {"module":true,"mysql":true,"redis":true}
+curl -s https://api.sspacee.com/vvv/api/game/v1/health   # 期望 {"module":true,"mysql":true,"redis":true}
 ```
 
 ## 2. H5 前端（✅ 玩家入口 = 独立页面域名）
 
-**正式入口：`https://game.ok123find.top/`**（页面域名，与 api 接口域名职责分离；
-token 不进 URL，玩家先见登录页）。api.ok123find.top 上的 `/plane/` 已下线（404）。
+**正式入口：`https://game.sspacee.com/`**（页面域名，与 api 接口域名职责分离；
+token 不进 URL，玩家先见登录页）。api.sspacee.com 上的 `/plane/` 已下线（404）。
 
 - DNS：`game` A → 8.217.122.83（dnsowl 面板维护）。
 - 证书：Let's Encrypt（certbot webroot，cron 自动续期，deploy hook
@@ -53,7 +53,7 @@ WS 握手时代码拼 `?vpnToken=`（浏览器 WS 无法设 header 的固有限�
 access log 会含该参数，脱敏属网关层后续项）。会话闲置 24h 过期后，客户端在第 3 次重连失败时
 自动回登录页（此前无 profile.now 成功经历才判定，避免误踢对局中玩家）。
 
-入口：`https://api.ok123find.top/plane/?vpnToken=<平台token>`。
+入口：`https://api.sspacee.com/plane/?vpnToken=<平台token>`。
 
 以下为原方案记录（已按上面执行，保留备查）：
 
@@ -68,20 +68,20 @@ scp /Users/gqli/work/deepagents/docs/myproject/plane-duel/plane-duel-h5-dist.tar
 服务器上解压到静态目录（例 `/var/www/plane-duel/`），nginx 加一个 server 或 location：
 
 ```nginx
-# 方案 A（推荐）：H5 挂在 api.ok123find.top 自己的子路径下 —— 同源，客户端零配置
-# （http.ts 浏览器侧默认基址就是同源的 /vvv/api/game/v1，WS 默认 wss://api.ok123find.top/vvv/api/game/ws；
-#  客户端默认 WS 域名写死为 api.ok123find.top，同源部署正好对上）
+# 方案 A（推荐）：H5 挂在 api.sspacee.com 自己的子路径下 —— 同源，客户端零配置
+# （http.ts 浏览器侧默认基址就是同源的 /vvv/api/game/v1，WS 默认 wss://api.sspacee.com/vvv/api/game/ws；
+#  客户端默认 WS 域名写死为 api.sspacee.com，同源部署正好对上）
 location /plane/ {
     alias /var/www/plane-duel/;
     try_files $uri $uri/ /plane/index.html;
 }
 ```
 
-方案 B（独立子域 app.ok123find.top）：跨域会被 `Vpn-Token` 自定义头的 CORS 预检挡住，
+方案 B（独立子域 app.sspacee.com）：跨域会被 `Vpn-Token` 自定义头的 CORS 预检挡住，
 需要 nginx 给 `/vvv/api/game/**` 加 OPTIONS 预检放行 + `Access-Control-Allow-Headers: Vpn-Token`，
-并把 `allowed-origins` 追加 `https://app.ok123find.top`。同源方案 A 没这些坑，建议 A。
+并把 `allowed-origins` 追加 `https://app.sspacee.com`。同源方案 A 没这些坑，建议 A。
 
-入口带 token：`https://api.ok123find.top/plane/?vpnToken=<平台token>`（token 也可先进 localStorage `plane-duel:vpnToken`）。
+入口带 token：`https://api.sspacee.com/plane/?vpnToken=<平台token>`（token 也可先进 localStorage `plane-duel:vpnToken`）。
 ## 3. 部署后验收（5 分钟）
 
 1. 健康三项 true（上面 curl）。
