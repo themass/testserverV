@@ -63,10 +63,14 @@ game:
     # 允许握手来源，逗号分隔。线上口径（2026-12-01 域名迁移到 sspacee.com）：
     #   https://game.sspacee.com —— H5 页面域名（默认同源握手；页面与 /vvv 同一 nginx vhost）；
     #   https://api.sspacee.com  —— API 专用域（旧 H5 同域部署形态与 dev 代理转发的目标）；
-    #   https://localhost        —— Capacitor 原生壳 WebView（androidScheme=https）。
+    #   https://localhost        —— Capacitor 原生壳 WebView（androidScheme=https）；
+    #   https://servicewechat.com + https://*.servicewechat.com —— 微信小程序真机 socketTask
+    #     普遍上报该 Origin（开发者工具同款），2026-12-01 三端开工加入；本处走
+    #     setAllowedOriginPatterns（GameAutoConfiguration$GameWebSocketConfiguration），支持通配，
+    #     无需自定义拦截器。回归钉在 GameWsOriginBootstrapTest。
     # 旧名 ok123find.top 系列已随 DNS 下线移除；本机浏览器直连联调时临时加回自己的 dev origin
     # （如 http://127.0.0.1:5173），或用 bootstrap-local.yml 覆盖该项，别把 dev 源写回线上默认值。
-    allowed-origins: "https://game.sspacee.com,https://api.sspacee.com,https://localhost"
+    allowed-origins: "https://game.sspacee.com,https://api.sspacee.com,https://localhost,https://servicewechat.com,https://*.servicewechat.com"
     # WS 应用层心跳间隔毫秒（独立线程发 ping 帧，浏览器协议层自动回 pong，客户端零改动）；
     # 半开连接最迟一个周期内被回收。0=关闭（不建议：断线不释放会占着座位）。
     pingMs: 25000
