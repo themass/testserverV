@@ -111,6 +111,10 @@ public final class GameHub implements GameCommandSink {
     private final SeasonResetHook seasonResetHook;
     /** 事务接缝（可空 = 直跑，测试/H2 autocommit 语义）：见 {@link TxRunner}。 */
     private final TxRunner txRunner;
+    /** 广告 challenge 账（可空 = ad.start 回 UNSUPPORTED、coin.adReward 走老行为）。 */
+    private final GameAdService adService;
+    /** prod=true：coin.adReward 必须带有效 challenge 过时序门（spec §5.4 弱信任腿）。 */
+    private final boolean adRequireCallback;
 
     /**
      * 跨季重置钩子（并行重构约定）：tick 每轮先交给它做 DB 侧翻页（生产实现就是
@@ -163,6 +167,23 @@ public final class GameHub implements GameCommandSink {
                    GameSettlementService settlement, Matchmaking matchmaking,
                    Supplier<String> roomCodeSupplier, DoubleSupplier rng,
                    SeasonResetHook seasonResetHook, TxRunner txRunner) {
+        this(mapper, nowMs, zone, profiles, wallet, settlement, matchmaking,
+            roomCodeSupplier, rng, seasonResetHook, txRunner, null, false);
+    }
+
+    /**
+     * 广告腿扩展构造（2026-12-01 三端开工，spec §5.4）。
+     *
+     * @param adService         challenge 账；null = ad.start 回 UNSUPPORTED、coin.adReward 走老行为
+     * @param adRequireCallback true（prod）= coin.adReward 必须带有效 challenge 且过时序门；
+     *                          false（dev）= 保留"点击即发币"老行为（game.ad.requireCallback 开关）
+     */
+    public GameHub(ObjectMapper mapper, LongSupplier nowMs, java.time.ZoneId zone,
+                   GameProfileService profiles, GameWalletService wallet,
+                   GameSettlementService settlement, Matchmaking matchmaking,
+                   Supplier<String> roomCodeSupplier, DoubleSupplier rng,
+                   SeasonResetHook seasonResetHook, TxRunner txRunner,
+                   GameAdService adService, boolean adRequireCallback) {
         this.mapper = mapper;
         this.nowMs = nowMs;
         this.zone = zone;
@@ -174,6 +195,8 @@ public final class GameHub implements GameCommandSink {
         this.rng = rng != null ? rng : Math::random;
         this.seasonResetHook = seasonResetHook;
         this.txRunner = txRunner;
+        this.adService = adService;
+        this.adRequireCallback = adRequireCallback;
     }
 
     /** 便捷构造：随机房间号 + 非确定随机源 + 无跨季钩子 + 无事务包装（测试请走全参构造注入确定性）。 */
@@ -345,7 +368,30 @@ public final class GameHub implements GameCommandSink {
             }
             case COINS_LEDGER -> send(session, GameEvt.COINS_LEDGER, in.seq(),
                 HubOutbound.ledgerNode(mapper, profiles.coinsLedger(session.userId)));
+            case AD_START -> {
+                // 广告两段式第①段（spec §5.4）：发一次性 challenge，不占日额度。
+                // adRef 客户端自造，只随广告 SDK extra 回传给平台对账，服务端不参与判定。
+                if (adService == null) { error(session, in.seq(), GameErrorCode.UNSUPPORTED, "广告未开放"); return; }
+                String adRef = data.path("adRef").isTextual() ? data.get("adRef").asText() : null;
+                var st = adService.start(session.userId, adRef, now);
+                ObjectNode node = mapper.createObjectNode();
+                node.put("challenge", st.challenge());
+                node.put("expiresInMs", GameAdService.CHALLENGE_TTL_SECONDS * 1000);
+                send(session, GameEvt.AD_CHALLENGE, in.seq(), node);
+            }
             case COIN_AD_REWARD -> {
+                // 第②段（小程序弱信任腿；App 腿走 HTTP ad/callback，同一 challenge 账）。
+                // requireCallback=false（dev）保留老行为：点击即发币（game.ad.requireCallback）。
+                if (adRequireCallback) {
+                    if (adService == null) { error(session, in.seq(), GameErrorCode.UNSUPPORTED, "广告未开放"); return; }
+                    String challenge = data.path("challenge").isTextual() ? data.get("challenge").asText() : null;
+                    var rd = adService.redeem(session.userId, challenge);
+                    if (!rd.ok()) { error(session, in.seq(), GameErrorCode.AD_CHALLENGE_INVALID, "广告凭证无效"); return; }
+                    if (!adService.weakIntervalOk(session.userId, rd.atMs(), now)) {
+                        error(session, in.seq(), GameErrorCode.AD_TOO_FAST, "领取太快了，请完整观看广告");
+                        return;
+                    }
+                }
                 // 与 HTTP POST /coins/ad-reward 同一实现（api.md：离线写与 WS 行为一致）
                 GameProfileService.AdRewardResult r = profiles.adReward(session.userId, now);
                 if (r.error() != null) { error(session, in.seq(), r.error(), "广告奖励失败"); return; }
@@ -912,6 +958,18 @@ public final class GameHub implements GameCommandSink {
         // 命令触发的错误回 ref；生命周期触发的（leaveCurrent）无 ref，ref 传 0 表示无回执关联
         session.conn.send(GameEnvelopeCodec.encodeError(mapper, code, message,
             ++session.seq, ref == 0 ? null : ref));
+    }
+
+    /**
+     * S2S 核销腿（ad/callback 容器线程）发币后补推 coins.now（2026-12-01 三端开工）。
+     * 跨线程推送不是新口子：onCommand 的回执同样由容器线程发出，出站 Conn 已带并发装饰器。
+     * 玩家离线则跳过——账本已落，重连后 profile.now/coins.ledger 自补齐。
+     */
+    public void pushAdCoins(String playerId, int granted, int balance) {
+        Session session = sessionOf(playerId);
+        if (session == null) return;
+        send(session, GameEvt.COINS_NOW, null,
+            HubOutbound.coinsNowNode(mapper, granted, "ad", balance, false));
     }
 
     // ============================================================ 匹配（spec §3 交接协议）

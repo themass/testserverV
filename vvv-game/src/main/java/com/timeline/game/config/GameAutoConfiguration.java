@@ -12,6 +12,7 @@ import com.timeline.game.persistence.GameProgressMapper;
 import com.timeline.game.persistence.GameSeasonMapper;
 import com.timeline.game.persistence.GameShotMapper;
 import com.timeline.game.persistence.GameWalletMapper;
+import com.timeline.game.service.GameAdService;
 import com.timeline.game.service.GameHub;
 import com.timeline.game.service.GameProfileService;
 import com.timeline.game.service.GameSeasonService;
@@ -206,6 +207,24 @@ public class GameAutoConfiguration {
     }
 
     /**
+     * 广告 challenge 账（2026-12-01 三端开工，spec §5.4）：KvStore 接宿主 StringRedisTemplate
+     * （键纪律 game: 前缀在 GameRedisKeys；SETEX/GET/DEL 三件套）。
+     * game.ad.minWatchMs/minIntervalMs = 小程序弱信任腿的时序门（prod 口径 10s/60s）。
+     */
+    @Bean
+    public GameAdService gameAdService(StringRedisTemplate redis,
+                                       @Value("${game.ad.minWatchMs:10000}") long minWatchMs,
+                                       @Value("${game.ad.minIntervalMs:60000}") long minIntervalMs) {
+        return new GameAdService(new GameAdService.KvStore() {
+            @Override public String get(String key) { return redis.opsForValue().get(key); }
+            @Override public void setex(String key, long ttlSeconds, String value) {
+                redis.opsForValue().set(key, value, ttlSeconds, java.util.concurrent.TimeUnit.SECONDS);
+            }
+            @Override public void del(String key) { redis.delete(key); }
+        }, minWatchMs, minIntervalMs);
+    }
+
+    /**
      * GameHub（= GameCommandSink，WS 三件套的条件 Bean 就此满足）。
      * 事务接缝接宿主的 PlatformTransactionManager（MyBatis starter 必带）；
      * 跨季翻页接 GameSeasonService::sweep。房间号/随机源用默认（SecureRandom/Math::random）。
@@ -214,7 +233,8 @@ public class GameAutoConfiguration {
     public GameHub gameHub(Clock clock, ZoneId zone,
                            GameProfileService profiles, GameWalletService wallet,
                            GameSettlementService settlement, Matchmaking matchmaking,
-                           GameSeasonService seasons,
+                           GameSeasonService seasons, GameAdService adService,
+                           @Value("${game.ad.requireCallback:false}") boolean adRequireCallback,
                            ObjectProvider<PlatformTransactionManager> txManagers) {
         GameHub.TxRunner tx = null;
         PlatformTransactionManager tm = txManagers.getIfAvailable();
@@ -229,7 +249,7 @@ public class GameAutoConfiguration {
         }
         return new GameHub(new com.fasterxml.jackson.databind.ObjectMapper(), clock::millis, zone,
             profiles, wallet, settlement, matchmaking,
-            null, null, seasons::sweep, tx);
+            null, null, seasons::sweep, tx, adService, adRequireCallback);
     }
 
     /**

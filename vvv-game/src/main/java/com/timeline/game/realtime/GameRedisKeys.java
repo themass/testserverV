@@ -59,4 +59,14 @@ public final class GameRedisKeys {
     public static String seasonLock(int seasonNo) {
         return "game:lock:season:" + seasonNo;
     }
+
+    /** 广告一次性 challenge（GameAdService）：`game:ad:chal:{userId}`，TTL 300s。 */
+    public static String adChal(long userId) {
+        return "game:ad:chal:" + userId;
+    }
+
+    /** 弱信任腿（小程序）上次发币时刻：`game:ad:last:{userId}`，日额度兜底前的频控基准。 */
+    public static String adLast(long userId) {
+        return "game:ad:last:" + userId;
+    }
 }

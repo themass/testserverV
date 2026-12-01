@@ -74,4 +74,15 @@ game:
     # WS 应用层心跳间隔毫秒（独立线程发 ping 帧，浏览器协议层自动回 pong，客户端零改动）；
     # 半开连接最迟一个周期内被回收。0=关闭（不建议：断线不释放会占着座位）。
     pingMs: 25000
+  # 广告 challenge 核销（2026-12-01 三端开工，spec §5.4）。两套信任模型：
+  #   App 腿 = 广告平台 S2S 回调验签 → ad/callback → redeem 核销；challenge 由 ad.start 签发。
+  #   小程序腿 = 流量主无 S2S 回调，coin.adReward 带 challenge 走弱信任时序门（下面两项）。
+  ad:
+    # prod=true：WS coin.adReward 必须带有效 challenge 且过时序门；dev=false 保留老"点击即发币"。
+    requireCallback: true
+    # 从 ad.start 到领取的最小间隔（激励视频不可能比这短）；小程序弱信任腿。
+    minWatchMs: 10000
+    # 两次弱信任发币的最小间隔；防脚本连点。日额度 AD_DAILY_MAX 仍是最终兜底。
+    minIntervalMs: 60000
+
 

@@ -164,6 +164,17 @@ class GameHubTest {
             mm, codes, Mulberry32.of(42), hook, tx);
     }
 
+    /** 广告腿版 makeHub（2026-12-01 三端开工）：注入 challenge 账 + requireCallback 开关。 */
+    private GameHub makeAdHub(GameAdService adService, boolean requireCallback) {
+        return new GameHub(mapper, clock::get, ZONE, profiles, wallet,
+            new GameSettlementService(matchMapper, session.getMapper(GameMatchPlayerMapper.class),
+                session.getMapper(GameProgressMapper.class),
+                session.getMapper(GameProfileMapper.class), wallet,
+                session.getMapper(GameShotMapper.class), ZONE),
+            new Matchmaking(), cyclingCodes("111111"), Mulberry32.of(42), null, null,
+            adService, requireCallback);
+    }
+
     /** 确定性房间号：按序取，最后一个可重复（给碰撞重试留尾巴；正常用例用不到这么深）。 */
     private static Supplier<String> cyclingCodes(String... codes) {
         Deque<String> deque = new ArrayDeque<>(List.of(codes));
@@ -1040,6 +1051,83 @@ class GameHubTest {
         JsonNode led = last("s1", "coins.ledger");
         assertEquals(150, led.path("data").path("balance").asInt());
         assertEquals(5, led.path("data").path("ledger").size());
+    }
+
+    // ================================================================ 广告 challenge（2026-12-01 三端开工）
+
+    /** 内存 KvStore（GameAdService.KvStore 三件套，不依赖 Redis）。 */
+    private static final class MemAdKv implements GameAdService.KvStore {
+        final java.util.Map<String, String> map = new java.util.HashMap<>();
+        @Override public String get(String key) { return map.get(key); }
+        @Override public void setex(String key, long ttl, String value) { map.put(key, value); }
+        @Override public void del(String key) { map.remove(key); }
+    }
+
+    @Test
+    void adStart签发challenge并回ad_challenge事件() {
+        var ad = new GameAdService(new MemAdKv(), 10_000, 60_000);
+        hub = makeAdHub(ad, true);
+        connect("s1", 10, null);
+        send("s1", "ad.start", "{\"adRef\":\"r-1\"}");
+        JsonNode f = last("s1", "ad.challenge");
+        assertNotNull(f, "ad.start 必须回 ad.challenge");
+        String chal = f.path("data").path("challenge").asText();
+        assertTrue(chal.length() >= 16, "challenge 足够随机长");
+        assertEquals(300_000, f.path("data").path("expiresInMs").asLong());
+        // 签发不占日额度、不发币
+        assertEquals(0, count("s1", "coins.now"));
+    }
+
+    @Test
+    void requireCallback下无challenge的adReward被拒且不发币() {
+        var ad = new GameAdService(new MemAdKv(), 10_000, 60_000);
+        hub = makeAdHub(ad, true);
+        connect("s1", 10, null);
+        send("s1", "coin.adReward", "{}");              // 不带 challenge
+        assertError("s1", "AD_CHALLENGE_INVALID");
+        assertEquals(0, count("s1", "coins.now"));
+        assertEquals(0, balance(10));
+    }
+
+    @Test
+    void 弱信任腿时序门拒绝过快领取并放行完整观看() {
+        var ad = new GameAdService(new MemAdKv(), 10_000, 60_000);
+        hub = makeAdHub(ad, true);
+        connect("s1", 10, null);
+        send("s1", "ad.start", "{}");
+        String chal = last("s1", "ad.challenge").path("data").path("challenge").asText();
+
+        // 立刻领：观看时长不足 → AD_TOO_FAST（Review Focus #4）。challenge 先核销再过时序门：
+        // 手快点的那次把 challenge 烧掉（无重放窗口），客户端必须重走 ad.start。
+        send("s1", "coin.adReward", "{\"challenge\":\"" + chal + "\"}");
+        assertError("s1", "AD_TOO_FAST");
+        assertEquals(0, balance(10));
+        send("s1", "coin.adReward", "{\"challenge\":\"" + chal + "\"}");
+        assertError("s1", "AD_CHALLENGE_INVALID");
+        assertEquals(0, balance(10));
+
+        // 完整观看（>=minWatchMs）：新 challenge 再等足观看时长后放行发币
+        clock.addAndGet(10_000);
+        send("s1", "ad.start", "{}");
+        String chal2 = last("s1", "ad.challenge").path("data").path("challenge").asText();
+        clock.addAndGet(10_000);
+        send("s1", "coin.adReward", "{\"challenge\":\"" + chal2 + "\"}");
+        assertEquals(30, balance(10));
+
+        // 重放同一 challenge（已核销删除）→ AD_CHALLENGE_INVALID（Review Focus #2）
+        clock.addAndGet(60_000);
+        send("s1", "coin.adReward", "{\"challenge\":\"" + chal2 + "\"}");
+        assertError("s1", "AD_CHALLENGE_INVALID");
+        assertEquals(30, balance(10));
+    }
+
+    @Test
+    void requireCallback为false时保留老行为点击即发币() {
+        var ad = new GameAdService(new MemAdKv(), 10_000, 60_000);
+        hub = makeAdHub(ad, false);   // dev 开关
+        connect("s1", 10, null);
+        send("s1", "coin.adReward", "{}");
+        assertEquals(30, balance(10));  // 不带 challenge 也发（老口径）
     }
 
     // ================================================================ 跨季钩子

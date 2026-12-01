@@ -27,6 +27,7 @@ public enum GameEvt {
     RANK_LIST("rank.list"),
     COINS_NOW("coins.now"),
     COINS_LEDGER("coins.ledger"),
+    AD_CHALLENGE("ad.challenge"),
     ERROR("error");
 
     public final String wire;
