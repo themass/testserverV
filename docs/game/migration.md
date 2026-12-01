@@ -11,6 +11,7 @@
 vvv-game/src/main/resources/db/game/
   V001__core.sql               # 7 张表 + schema_version（见 data-model.md）
   V002__shots.sql              # game_shot（回放/反作弊，可后补）
+  V003__wechat_bind.sql        # game_wechat_bind：微信 openid→user 链接表（2026-12-01 三端开工；**待线上执行**）
   audit_integrity_checks.sql   # 断言集，应全 0：余额=流水和、孤儿流水、未闭合对局等
   recovery/drop_game_objects.sql  # 紧急回退：DROP 全部 game_* 表（只删 game_ 前缀）
 ```
@@ -20,6 +21,7 @@ vvv-game/src/main/resources/db/game/
 ```bash
 mysql --default-character-set=utf8mb4 < V001__core.sql
 mysql --default-character-set=utf8mb4 < V002__shots.sql
+mysql --default-character-set=utf8mb4 < V003__wechat_bind.sql
 mysql --default-character-set=utf8mb4 -N -B < audit_integrity_checks.sql | awk -F'\t' '$2!=0'   # 应无输出
 ```
 
