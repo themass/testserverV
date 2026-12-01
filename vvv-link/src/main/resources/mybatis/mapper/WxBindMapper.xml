@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd" >
+<mapper namespace="com.timeline.vpn.dao.db.WxBindDao">
+	<resultMap id="WxBindMap" type="com.timeline.vpn.dao.db.WxBindPo">
+		<constructor>
+			<idArg column="id" javaType="long"/>
+			<arg column="user_id" javaType="long"/>
+			<arg column="openid" javaType="string"/>
+			<arg column="unionid" javaType="string"/>
+			<arg column="bound_at" javaType="long"/>
+		</constructor>
+	</resultMap>
+	<insert id="insert">
+		insert into game_wechat_bind(user_id,openid,unionid,bound_at)
+		values (#{userId},#{openid},#{unionid},#{boundAtMs})
+	</insert>
+	<select id="findByOpenid" resultMap="WxBindMap">
+		select id,user_id,openid,unionid,bound_at from game_wechat_bind where openid=#{openid}
+	</select>
+	<select id="findByUserId" resultMap="WxBindMap">
+		select id,user_id,openid,unionid,bound_at from game_wechat_bind where user_id=#{userId} limit 1
+	</select>
+</mapper>

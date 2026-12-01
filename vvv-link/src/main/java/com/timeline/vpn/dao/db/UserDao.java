@@ -32,6 +32,9 @@ public interface UserDao extends BaseDBDao<UserPo> {
 
     public UserPo exist(String name);
 
+    /** 按主键读（wxlogin 已绑定分支用：game_wechat_bind.user_id → vpn.user 行；只读不加索引）。 */
+    public UserPo getById(@Param(value = "id") long id);
+
     public void score(@Param(value = "score") long score, @Param(value = "name") String name);
     public void updateEmail(@Param(value = "email") String email, @Param(value = "name") String name);
     

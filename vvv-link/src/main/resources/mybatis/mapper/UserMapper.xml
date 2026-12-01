@@ -13,6 +13,9 @@
 	<select id="exist" resultMap="UserMap">
 		select * from vpn.user where name=#{name}
 	</select>
+	<select id="getById" resultMap="UserMap">
+		select * from vpn.user where id=#{id}
+	</select>
 	<select id="get" resultMap="UserMap">
 		select * from vpn.user where name=#{name} and pwd=#{pwd}
 	</select>
