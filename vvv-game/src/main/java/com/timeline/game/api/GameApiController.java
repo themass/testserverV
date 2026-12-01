@@ -1,6 +1,7 @@
 package com.timeline.game.api;
 
 import com.timeline.game.config.GameTokenResolver;
+import com.timeline.game.service.GameAdService;
 import com.timeline.game.service.GameProfileService;
 import com.timeline.game.protocol.GameErrorCode;
 
@@ -33,13 +34,23 @@ public class GameApiController {
     private final GameProfileService profiles;
     private final ZoneId zone;
     private final Clock clock;
+    private final GameAdService ad;                 // 可空：广告腿没装配时广告入口一律关
+    private final boolean adRequireCallback;
 
     public GameApiController(GameTokenResolver tokens, GameProfileService profiles,
                              ZoneId zone, Clock clock) {
+        this(tokens, profiles, zone, clock, null, false);
+    }
+
+    public GameApiController(GameTokenResolver tokens, GameProfileService profiles,
+                             ZoneId zone, Clock clock,
+                             GameAdService ad, boolean adRequireCallback) {
         this.tokens = tokens;
         this.profiles = profiles;
         this.zone = zone;
         this.clock = clock;
+        this.ad = ad;
+        this.adRequireCallback = adRequireCallback;
     }
 
     private long nowMs() { return clock.millis(); }
@@ -80,10 +91,30 @@ public class GameApiController {
                                                       @RequestBody(required = false) Map<String, Object> body) {
         var user = authed(http);
         if (user == null) return unauthorized();
+        // 2026-12-01 三端开工：HTTP 腿与 WS coin.adReward 同一道 challenge 门（adGate），
+        // 否则这里就是发币旁路。challenge 走 body 可选字段，与 WS data 同名。
+        String challenge = body == null || !(body.get("challenge") instanceof String c) ? null : c;
+        var gate = adGate(user.userId(), challenge, nowMs());
+        if (gate != null) return GameResponse.fail(gate, gate == GameErrorCode.AD_TOO_FAST
+            ? "领取太快了，请完整观看广告" : "广告凭证无效");
         // adRef 参与幂等键扩展位（当前词表只用 day:序号；留参给渠道回执对账，不落库）
         var r = profiles.adReward(user.userId(), nowMs());
         if (r.error() != null) return GameResponse.fail(r.error(), null);
         return GameResponse.ok(Map.of("granted", r.granted(), "balance", r.balance()));
+    }
+
+    /**
+     * 广告 challenge 门（包内可测，2026-12-01）。与 GameHub 的 coin.adReward 分支严格同口径：
+     * requireCallback=false（dev 开关）直通；否则 redeem 一次性 + 弱信任时序门。
+     * 返回 null = 放行；非 null = 对应错误码。
+     */
+    GameErrorCode adGate(long userId, String challenge, long nowMs) {
+        if (!adRequireCallback) return null;
+        if (ad == null) return GameErrorCode.UNSUPPORTED;
+        var rd = ad.redeem(userId, challenge);
+        if (!rd.ok()) return GameErrorCode.AD_CHALLENGE_INVALID;
+        if (!ad.weakIntervalOk(userId, rd.atMs(), nowMs)) return GameErrorCode.AD_TOO_FAST;
+        return null;
     }
 
     @GetMapping("/rank/list")

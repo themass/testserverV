@@ -189,8 +189,11 @@ public class GameAutoConfiguration {
 
     @Bean
     public GameApiController gameApiController(GameTokenResolver tokens, GameProfileService profiles,
-                                               ZoneId zone, Clock clock) {
-        return new GameApiController(tokens, profiles, zone, clock);
+                                               ZoneId zone, Clock clock,
+                                               GameAdService adService,
+                                               @Value("${game.ad.requireCallback:false}") boolean adRequireCallback) {
+        // HTTP 广告腿与 WS coin.adReward 共用 challenge 门与同一个 dev 开关（spec §5.4）。
+        return new GameApiController(tokens, profiles, zone, clock, adService, adRequireCallback);
     }
 
     // ---------------------------------------------------------------- 业务路由器

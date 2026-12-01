@@ -35,6 +35,7 @@ NOT_AUTHED NOT_IN_ROOM ALREADY_IN_ROOM ROOM_NOT_FOUND ROOM_FULL ROOM_IN_GAME
 NOT_HOST NOT_READY STALE_RULES BAD_RULES TARGET_NOT_FOUND TARGET_READY BANNED SESSION_CLOSED
 PHASE_LOCKED WRONG_PHASE PAUSED NOT_YOUR_TURN BAD_MOVE OUT_OF_RANGE REPEAT_SHOT INVALID_PLACEMENT
 TICKET_DENIED BALANCE_LOW QUOTA_EXCEEDED NOT_IN_QUEUE
+AD_CHALLENGE_INVALID AD_TOO_FAST
 RATE_LIMITED INTERNAL
 ```
 
@@ -45,7 +46,7 @@ RATE_LIMITED INTERNAL
 `NOT_ENOUGH_COINS` 收敛为 `BALANCE_LOW`；`DAILY_TICKET_LIMIT` / `AD_LIMIT` 收敛为 `QUOTA_EXCEEDED`
 （`data.message` 区分场景）。
 
-## 命令清单（19 条，逐条对应 TS 版）
+## 命令清单（20 条，逐条对应 TS 版；2026-12-01 三端开工新增广告腿 `ad.start`）
 
 | cmd | data 要点 | 回执 evt |
 |---|---|---|
@@ -67,9 +68,28 @@ RATE_LIMITED INTERNAL
 | `game.item` | itemId, row, col | `game.shot` |
 | `rank.list` | — | `rank.list` |
 | `coins.ledger` | — | `coins.ledger` |
-| `coin.adReward` | adRef | `coins.now` |
+| `ad.start` | adRef（客户端自造，仅回传给广告 SDK extra 对账用） | `ad.challenge` |
+| `coin.adReward` | adRef, challenge（见下"广告两套信任模型"） | `coins.now` |
 
 （心跳走 WS 协议层 ping/pong，不设应用命令。）
+
+### 广告两套信任模型（2026-12-01，spec §5.4）
+
+现状痛点：旧 `coin.adReward` 没有任何广告证明，WS/HTTP 都能白给。新机制两段式，
+challenge 由 `ad.start` 签发（Redis `game:ad:chal:<userId>`，TTL 300s，**不占**日额度），
+一次性：核销命中即删。
+
+- **App 腿（Android/iOS，强信任）**：广告平台（穿山甲系）有 S2S 服务器回调。
+  SDK 播完广告 → 平台回调 `GET /api/game/v1/ad/callback`（验签 + `challenge` 原样回传，
+  见 api.md）→ 服务端 redeem 后直接发币并推 `coins.now`。此腿 WS 上**不需要**客户端再调
+  `coin.adReward`。
+- **小程序腿（弱信任）**：微信流量主没有 S2S 回调。客户端播完激励视频后调
+  `coin.adReward` 带 `challenge`（`ad.challenge` 事件里拿到的 token 原串）。服务端门：
+  challenge 必须匹配且距 `ad.start` ≥ `game.ad.minWatchMs`（默认 10000，激励视频不可能更短）、
+  距上次弱信任发币 ≥ `game.ad.minIntervalMs`（默认 60000，防连点脚本）；日额度上限仍兜底。
+  门不过 → `AD_TOO_FAST`；challenge 缺失/过期/已烧 → `AD_CHALLENGE_INVALID`。
+- dev 开关 `game.ad.requireCallback=false`（bootstrap-local.yml）时 `coin.adReward` 不查
+  challenge，保留老"点击即发币"口径，仅供本地联调。线上默认 true。
 
 ## 服务端事件清单
 
@@ -81,6 +101,7 @@ RATE_LIMITED INTERNAL
 `game.submitted`（melee：某人本轮已提交，无坐标，公开）`game.roundResult`（melee：本轮结算，私有视图）
 `game.playerOut`（melee：某人出局，当场公开）
 `player.presence`（座位在线态变化）`profile.now` `rank.changed` `rank.list` `coins.now` `coins.ledger`
+`ad.challenge`（`ad.start` 的回执：`data: { challenge, expiresInMs: 300000 }`）
 
 ## 与 TS 协议的行为不变式（移植时逐条对拍）
 
