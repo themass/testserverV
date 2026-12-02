@@ -118,6 +118,8 @@ public final class GameHub implements GameCommandSink {
     private final boolean adRequireCallback;
     /** 场地目录快照（运营层 §5.2，可空 = 走 Coins.TICKETS 常量、无 venue 门——旧测试/降级形态）。 */
     private final GameOpsCatalog ops;
+    /** 好友房 TTL（运营层 §5.1，可空 = tick 跳过回收——旧测试/降级形态）。 */
+    private final RoomTtl roomTtl;
 
     /**
      * 跨季重置钩子（并行重构约定）：tick 每轮先交给它做 DB 侧翻页（生产实现就是
@@ -140,6 +142,15 @@ public final class GameHub implements GameCommandSink {
     public interface TxRunner {
         <T> T run(java.util.function.Supplier<T> work);
     }
+
+    /**
+     * 好友房 TTL（运营层 §5.1）：idleMs = 空房（无在线成员）从建桌起的最长存活；
+     * activeMs = 有成员但久无互动的最长存活。null = 回收关闭（旧装配/测试形态）。
+     */
+    public record RoomTtl(long idleMs, long activeMs) {}
+
+    /** admin 房间快照条目（运营层 §5.4）：在线真人名册 + 空闲时长，不含私密对局信息。 */
+    public record RoomBrief(String roomCode, String hostId, List<String> memberIds, long idleMs) {}
 
     /** 一个已认证会话（TS Session 直译；playerId 是 userId 的字符串形态）。 */
     private static final class Session {
@@ -205,6 +216,23 @@ public final class GameHub implements GameCommandSink {
                    SeasonResetHook seasonResetHook, TxRunner txRunner,
                    GameAdService adService, boolean adRequireCallback,
                    GameOpsCatalog ops) {
+        this(mapper, nowMs, zone, profiles, wallet, settlement, matchmaking,
+            roomCodeSupplier, rng, seasonResetHook, txRunner, adService, adRequireCallback, ops, null);
+    }
+
+    /**
+     * 房间 TTL 扩展构造（2026-12-02 运营层 §5.1）。
+     *
+     * @param roomTtl 好友房空闲/互动超时参数；非 null = tick 第 5 步回收（playing 永不收）；
+     *                null = 不回收（旧装配/测试形态）。
+     */
+    public GameHub(ObjectMapper mapper, LongSupplier nowMs, java.time.ZoneId zone,
+                   GameProfileService profiles, GameWalletService wallet,
+                   GameSettlementService settlement, Matchmaking matchmaking,
+                   Supplier<String> roomCodeSupplier, DoubleSupplier rng,
+                   SeasonResetHook seasonResetHook, TxRunner txRunner,
+                   GameAdService adService, boolean adRequireCallback,
+                   GameOpsCatalog ops, RoomTtl roomTtl) {
         this.mapper = mapper;
         this.nowMs = nowMs;
         this.zone = zone;
@@ -219,6 +247,7 @@ public final class GameHub implements GameCommandSink {
         this.adService = adService;
         this.adRequireCallback = adRequireCallback;
         this.ops = ops;
+        this.roomTtl = roomTtl;
     }
 
     /** 便捷构造：随机房间号 + 非确定随机源 + 无跨季钩子 + 无事务包装（测试请走全参构造注入确定性）。 */
@@ -1177,7 +1206,56 @@ public final class GameHub implements GameCommandSink {
         Matchmaking.TickResult mt = matchmaking.tick(now);
         for (QueueOutbound o : mt.out()) deliverQueue(o);
         for (Matchmaking.Grouped g : mt.groups()) formMatch(null, g);
+        recycleRooms(now);
         pushRoomLists(now);
+    }
+
+    // ============================================================ 房间 TTL 回收（运营层 §5.1）
+
+    /**
+     * 好友房空闲回收（tick 第 5 步；roomTtl=null 跳过——旧装配/测试形态）：
+     * ① 等候态且无在线成员：自建桌起超 idleMs → 关（防御腿：Table 自身的掉线宽限通常
+     *    更先把这种桌收掉，这里是"任何路径漏下的桌"的兜底）；
+     * ② 等候态、有成员但久无互动：自最近活动起超 activeMs → 关（"忘了退房"的真实泄漏）；
+     * ③ playing/placing（IN_GAME）永不收（Review Focus #4）——对局中的人绝不被 TTL 踢出。
+     * 走既有 close(true)+sync 清理腿：成员收 table.closed、归因/门票/快照缓冲随桌清。
+     */
+    private void recycleRooms(long now) {
+        if (roomTtl == null) return;
+        for (Table table : List.copyOf(tables.values())) {
+            if (table.closed() || table.kind() != GameTypes.TableKind.FRIEND) continue;
+            if (table.phase() != GameTypes.TablePhase.WAITING) continue;
+            boolean empty = table.onlineHumanIds().isEmpty();
+            boolean expire = (empty && now - table.createdAt() > roomTtl.idleMs())
+                || (!empty && now - table.lastActivity() > roomTtl.activeMs());
+            if (expire) dispatchTable(table, table.forceClose());
+        }
+    }
+
+    /**
+     * 管理面房间快照（运营层 §5.4，GET /admin/rooms 的数据源）：所有未关闭桌。
+     * idleMs = 距最近玩家活动的时长；memberIds = 在座真人（含断线宽限中的）。
+     */
+    public List<RoomBrief> roomsSnapshot(long now) {
+        List<RoomBrief> out = new ArrayList<>();
+        for (Table table : tables.values()) {
+            if (table.closed()) continue;
+            out.add(new RoomBrief(table.roomCode(), table.hostId(),
+                table.humanMembers(), now - table.lastActivity()));
+        }
+        return out;
+    }
+
+    /**
+     * 管理面强关（运营层 §5.4）：不存在/已关 → false；在开桌 → 走 forceClose(true)
+     * 同一条清理腿（成员收 table.closed），返回 true。对局中的桌也关（TTL 不收 playing，
+     * 但运营强关正是收残局的手段）。
+     */
+    public boolean adminCloseRoom(String roomCode, long now) {
+        Table table = tables.get(roomCode);
+        if (table == null || table.closed()) return false;
+        dispatchTable(table, table.forceClose());
+        return true;
     }
 
     /**

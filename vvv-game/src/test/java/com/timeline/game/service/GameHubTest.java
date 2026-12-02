@@ -212,6 +212,18 @@ class GameHubTest {
             null, false, ops);
     }
 
+    /** 房间 TTL 版 Hub（2026-12-02 运营层 §5.1）：tick 第 5 步回收好友房。 */
+    private GameHub makeRoomTtlHub(GameHub.RoomTtl ttl) {
+        return new GameHub(mapper, clock::get, ZONE, profiles, wallet,
+            new GameSettlementService(matchMapper, session.getMapper(GameMatchPlayerMapper.class),
+                session.getMapper(GameProgressMapper.class),
+                session.getMapper(GameProfileMapper.class), wallet,
+                session.getMapper(GameShotMapper.class), ZONE),
+            Matchmaking.perCapacity(null, Map.of(2, 1L, 3, 1L, 4, 1L)),
+            cyclingCodes("111111", "222222", "333333"), Mulberry32.of(42), null, null,
+            null, false, null, ttl);
+    }
+
     /** 直改运营表（模拟 admin 写库；session 连接是 autocommit，改完 catalog.refresh 即见）。 */
     private void sql(String stmt) throws Exception {
         try (var st = session.getConnection().createStatement()) { st.executeUpdate(stmt); }
@@ -1052,6 +1064,104 @@ class GameHubTest {
         ops.refresh();
         send("s1", "queue.leave", "{}");
         assertEquals(200, balance(10));            // 退 50，不是 80
+    }
+
+    // ================================================================ 房间 TTL 与房间管理（运营层 §5.1/§5.4）
+
+    /**
+     * 回收判据②：等候态好友房、有在线成员但久无互动 → activeMs 到点关闭，
+     * 在座成员收 table.closed，桌从快照消失（"忘了退房"的真实泄漏腿）。
+     */
+    @Test
+    void 等候好友房久无互动被TTL回收成员收关闭() {
+        hub = makeRoomTtlHub(new GameHub.RoomTtl(3_600_000, 10_000));
+        connect("s1", 10, "小明");
+        connect("s2", 20, "小红");
+        createRoom("s1", 2, true);
+        send("s2", "room.join", "{\"roomCode\":\"" + roomCodeOf("s1") + "\"}");
+        assertEquals(1, hub.roomsSnapshot(clock.get()).size());
+        advance(9_999);                            // 未到点：不收
+        assertEquals(1, hub.roomsSnapshot(clock.get()).size());
+        advance(2);                                // 超 10s 无互动 → 收
+        assertEquals(0, hub.roomsSnapshot(clock.get()).size());
+        assertNotNull(last("s1", "table.closed"));
+        assertNotNull(last("s2", "table.closed"));
+        assertNull(hub.peekRoomOf("10"));
+    }
+
+    /**
+     * Review Focus #4：playing/placing 永不收——对局中的桌推过 4 小时仍在，
+     * 成员没收到 table.closed（TTL 只收等候态）。
+     */
+    @Test
+    void 对局进行中的桌永不被TTL收() {
+        hub = makeRoomTtlHub(new GameHub.RoomTtl(1, 1)); // 极端小参数：等候态一秒就收
+        connect("s1", 10, "小明");
+        connect("s2", 20, "小红");
+        createRoom("s1", 2, true);
+        send("s2", "room.join", "{\"roomCode\":\"" + roomCodeOf("s1") + "\"}");
+        ready("s1");
+        ready("s2");                               // 双双准备 → IN_GAME（摆放）
+        assertEquals("in_game", tableOf("s1").path("phase").asText());
+        advance(4 * 3_600_000L);                   // 4 小时一跳
+        assertEquals(1, hub.roomsSnapshot(clock.get()).size());
+        assertNull(last("s1", "table.closed"));
+    }
+
+    /**
+     * 回收判据①：等候态且无在线成员（都已断线）→ idleMs 到点关闭。
+     * 成员已离线收不到帧，但归属/快照必须清干净（sync 清理腿）。
+     */
+    @Test
+    void 全员断线的好友房按idleTtl关闭归属清空() {
+        hub = makeRoomTtlHub(new GameHub.RoomTtl(10_000, 3_600_000));
+        connect("s1", 10, "小明");
+        connect("s2", 20, "小红");
+        createRoom("s1", 2, true);
+        send("s2", "room.join", "{\"roomCode\":\"" + roomCodeOf("s1") + "\"}");
+        hub.onDisconnect("s1");
+        hub.onDisconnect("s2");                    // 在线成员归零
+        advance(9_999);
+        assertEquals(1, hub.roomsSnapshot(clock.get()).size());  // 未到点
+        advance(2);
+        assertEquals(0, hub.roomsSnapshot(clock.get()).size());
+        assertNull(hub.peekRoomOf("10"));
+        assertNull(hub.peekRoomOf("20"));
+    }
+
+    @Test
+    void admin强关对存在房true成员收关闭不存在false幂等() {
+        connect("s1", 10, "小明");
+        connect("s2", 20, "小红");
+        createRoom("s1", 2, true);
+        String code = roomCodeOf("s1");
+        send("s2", "room.join", "{\"roomCode\":\"" + code + "\"}");
+        assertFalse(hub.adminCloseRoom("999999", clock.get()));
+        assertTrue(hub.adminCloseRoom(code, clock.get()));
+        assertNotNull(last("s1", "table.closed"));
+        assertNotNull(last("s2", "table.closed"));
+        assertNull(hub.peekRoomOf("10"));
+        assertFalse(hub.adminCloseRoom(code, clock.get())); // 已关：幂等 false
+    }
+
+    @Test
+    void 房间快照带房主名册与空闲时长() {
+        connect("s1", 10, "小明");
+        connect("s2", 20, "小红");
+        connect("s3", 30, "小刚");
+        createRoom("s1", 2, true);
+        String a = roomCodeOf("s1");
+        send("s2", "room.join", "{\"roomCode\":\"" + a + "\"}");
+        createRoom("s3", 3, true);
+        List<GameHub.RoomBrief> rooms = hub.roomsSnapshot(clock.get());
+        assertEquals(2, rooms.size());
+        GameHub.RoomBrief first = rooms.stream().filter(r -> r.roomCode().equals(a)).findFirst().orElseThrow();
+        assertEquals("10", first.hostId());
+        assertEquals(List.of("10", "20"), first.memberIds());
+        assertEquals(0, first.idleMs());           // 刚有活动（join 即活动）
+        advance(5_000);
+        assertEquals(5_000, hub.roomsSnapshot(clock.get()).stream()
+            .filter(r -> r.roomCode().equals(a)).findFirst().orElseThrow().idleMs());
     }
 
     // ================================================================ 计分与推送顺序（hub-p3）

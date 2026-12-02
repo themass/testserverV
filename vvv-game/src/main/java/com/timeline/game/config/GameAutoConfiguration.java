@@ -275,6 +275,8 @@ public class GameAutoConfiguration {
                            GameSeasonService seasons, GameAdService adService,
                            GameOpsCatalog ops,
                            @Value("${game.ad.requireCallback:false}") boolean adRequireCallback,
+                           @Value("${game.room.idleTtlMs:600000}") long roomIdleTtlMs,
+                           @Value("${game.room.activeTtlMs:14400000}") long roomActiveTtlMs,
                            ObjectProvider<PlatformTransactionManager> txManagers) {
         GameHub.TxRunner tx = null;
         PlatformTransactionManager tm = txManagers.getIfAvailable();
@@ -289,7 +291,8 @@ public class GameAutoConfiguration {
         }
         return new GameHub(new com.fasterxml.jackson.databind.ObjectMapper(), clock::millis, zone,
             profiles, wallet, settlement, matchmaking,
-            null, null, seasons::sweep, tx, adService, adRequireCallback, ops);
+            null, null, seasons::sweep, tx, adService, adRequireCallback, ops,
+            new GameHub.RoomTtl(roomIdleTtlMs, roomActiveTtlMs));
     }
 
     /**

@@ -126,6 +126,11 @@ public class Table {
     private boolean listed;
     /** 建桌时刻，列表条目用于排序 */
     private final long createdAt;
+    /**
+     * 最近一次玩家活动（join/leave/handleGame/kick 刷新，初始=createdAt）。
+     * 房间 TTL 回收（运营层 §5.1）读它判"有在线成员但久无互动"；只增不减，无锁（tick 单线程读）。
+     */
+    private long lastActivityAt;
     private final Seat[] seats;
     private final BiFunction<String, Integer, GameBot> botFactory;
     private final DoubleSupplier rng;
@@ -145,6 +150,7 @@ public class Table {
         // 只有好友房可以公开
         this.listed = opts.listed() && opts.kind() == GameTypes.TableKind.FRIEND;
         this.createdAt = opts.now();
+        this.lastActivityAt = opts.now();
     }
 
     private static final SecureRandom ID_RANDOM = new SecureRandom();
@@ -169,6 +175,22 @@ public class Table {
     public Ruleset.PresetId preset() { return preset; }
     /** TS 的 get engine：测试与 Hub 只读取用，不得越过桌子直接驱动生命周期之外的东西。 */
     public Engine engine() { return engine; }
+    /** 房间 TTL / admin 快照（运营层 §5.1）：建桌与最近活动时刻、房主、在线真人。 */
+    public long createdAt() { return createdAt; }
+    public long lastActivity() { return lastActivityAt; }
+    public String hostId() { return hostId; }
+    /** 还坐在桌边且连接在线的真人（TTL 判"空房"用；断线宽限另论）。 */
+    public List<String> onlineHumanIds() {
+        List<String> out = new ArrayList<>();
+        for (Seat s : seated()) if (!s.left && s.bot == null && s.connected) out.add(s.playerId);
+        return out;
+    }
+
+    /** admin 强关（运营层 §5.4）：notify=true 让在座者收关闭事件；已关桌返回 false 幂等。 */
+    public List<TableOutbound> forceClose() {
+        if (closed) return List.of();
+        return close(true);
+    }
 
     /** 占着座位的 playerId（对局中已离开但座位未释放者也在内）。 */
     public List<String> members() {
@@ -201,6 +223,7 @@ public class Table {
     // ---------------------------------------------------------------- 对外方法（TS 一一对应）
 
     public List<TableOutbound> join(String playerId, String nickname, long now) {
+        touch(now);
         Seat existing = find(playerId);
         if (existing != null && !existing.left) return List.of(stateFor(playerId));
         GameErrorCode code = admitError(playerId);
@@ -257,6 +280,7 @@ public class Table {
     }
 
     public List<TableOutbound> leave(String playerId, long now) {
+        touch(now);
         if (closed) return List.of();
         Seat seat = find(playerId);
         if (seat == null || seat.left) return List.of();
@@ -304,6 +328,7 @@ public class Table {
      * 被踢者收到 kicked、座位立即释放、本桌关闭前不得再加入。
      */
     public List<TableOutbound> kick(String hostId, String targetId, long now) {
+        touch(now);
         Seat actor = find(hostId);
         if (actor == null || actor.left) return List.of(err(hostId, GameErrorCode.NOT_IN_ROOM, "不在房间中"));
         // 匹配房、练习房没有房主，也就没有人可以踢
@@ -496,6 +521,11 @@ public class Table {
     }
 
     /** 丢弃发给电脑的出站消息：电脑没有 socket，也不缓存（table.ts:439 的桌边界不变式）。 */
+    private void touch(long now) {
+        // 单调递增：时钟回退（测试推表/极端 NTP）不得让活动时刻倒退
+        if (now > lastActivityAt) lastActivityAt = now;
+    }
+
     private List<TableOutbound> out(List<TableOutbound> out) {
         List<TableOutbound> kept = new ArrayList<>(out.size());
         for (TableOutbound o : out) {
