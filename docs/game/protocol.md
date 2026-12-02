@@ -81,7 +81,7 @@ RATE_LIMITED INTERNAL
 | `campaign.state` | —（查询进度；`campaign.start` 成功也附带一帧） | `campaign.state` |
 | `campaign.start` | seq（1..20；严格解锁 seq==最高通关+1，已赢的关重打回 `CAMPAIGN_LOCKED`） | `campaign.state` + `table.state` |
 
-（心跳走 WS 协议层 ping/pong，不设应用命令。打卡与场地目录走 HTTP：`GET/POST /api/game/v1/checkin`、
+（心跳走 WS 协议层 ping/pong，不设应用命令。打卡与场地目录走 HTTP：`GET/POST /api/game/v1/coins/checkin`、
 `GET /api/game/v1/venues`，不经 WS。）
 
 ### 闯关（2026-12-02，运营层 spec §5.5，裁决 R5）
