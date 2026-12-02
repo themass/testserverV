@@ -27,4 +27,8 @@ public interface GameProfileMapper {
     /** 改名：返回 0 = 还没建过档（调用方应先 upsert）。 */
     @Update("UPDATE game_profile SET nickname=#{nickname} WHERE user_id=#{userId}")
     int renameProfile(@Param("userId") long userId, @Param("nickname") String nickname);
+
+    /** /health 探活专用（perf spec §D）：只证连接活着，不碰任何表。 */
+    @Select("SELECT 1")
+    int ping();
 }

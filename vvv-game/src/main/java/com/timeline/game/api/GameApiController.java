@@ -138,7 +138,7 @@ public class GameApiController {
     public GameResponse<Map<String, Object>> health() {
         boolean db;
         try {
-            profiles.rankList(1, nowMs());
+            profiles.dbAlive();   // perf spec §D：SELECT 1 探针，不再扫段位表
             db = true;
         } catch (RuntimeException e) {
             db = false;

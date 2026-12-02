@@ -145,6 +145,11 @@ public final class GameProfileService {
 
     public record AdRewardResult(GameErrorCode error, int granted, int balance) {}
 
+    /** /health 探活（perf spec §D）：SELECT 1，连接不通即抛，调用方按异常报 down。 */
+    public boolean dbAlive() {
+        return profiles.ping() == 1;
+    }
+
     // ---------------------------------------------------------------- 排行 / 战绩
 
     public record RankRowEntry(int pos, String nickname, int tier, int stars, int wins) {}
