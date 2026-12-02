@@ -26,10 +26,18 @@ public final class HubOutbound {
     private HubOutbound() {}
 
     /**
-     * 门票桌记账（TS ticketByTable 的 value）：门票档 + 入座真人名单。
-     * 名单必须连着票一起记：首局没打完桌就关了，要按入座名单全额退款（评审 #2）。
+     * 排队在付门票（ticketQueue 的 value）：门票档 + **付费时点**的 fee/reward 快照（R4）。
+     * 快照必须连着票走：目录行的 fee 之后可能被 admin 改掉，退款必须退还玩家实际付过的数额。
      */
-    public record Booked(Coins.TicketId ticket, List<String> ids) {}
+    public record Paid(Coins.TicketId ticket, int fee, int reward) {}
+
+    /**
+     * 门票桌记账（TS ticketByTable 的 value）：门票档 + 入座真人名单 + 付费时点 fee/reward 快照。
+     * 名单必须连着票一起记：首局没打完桌就关了，要按入座名单全额退款（评审 #2）。
+     * fee/reward 取自组内玩家的 Paid 快照（同队列键 ⇒ 同 venue 行 ⇒ 全组一致），
+     * 结算与退款都读这里，不再回读活配置（R4）。
+     */
+    public record Booked(Coins.TicketId ticket, List<String> ids, int fee, int reward) {}
 
     /** 专区上次推送的内容与时刻（合并推送的依据，spec §20.6）。 */
     public record RoomLast(String json, long at) {}

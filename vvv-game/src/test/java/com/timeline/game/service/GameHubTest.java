@@ -16,6 +16,7 @@ import com.timeline.game.domain.Rank;
 import com.timeline.game.persistence.GameCoinLedgerMapper;
 import com.timeline.game.persistence.GameMatchMapper;
 import com.timeline.game.persistence.GameMatchPlayerMapper;
+import com.timeline.game.persistence.GameOpsMapper;
 import com.timeline.game.persistence.GameProfileMapper;
 import com.timeline.game.persistence.GameProgressMapper;
 import com.timeline.game.persistence.GameSeasonMapper;
@@ -77,6 +78,7 @@ class GameHubTest {
     private final AtomicLong clock = new AtomicLong(AT);
 
     private SqlSession session;
+    private SqlSessionFactory factory;
     private GameMatchMapper matchMapper;
     private GameWalletMapper walletMapper;
     private GameWalletService wallet;
@@ -128,7 +130,8 @@ class GameHubTest {
         cfg.addMapper(GameMatchPlayerMapper.class);
         cfg.addMapper(GameSeasonMapper.class);
         cfg.addMapper(GameShotMapper.class);
-        SqlSessionFactory factory = new SqlSessionFactoryBuilder().build(cfg);
+        cfg.addMapper(GameOpsMapper.class);
+        factory = new SqlSessionFactoryBuilder().build(cfg);
         session = factory.openSession(true);
         matchMapper = session.getMapper(GameMatchMapper.class);
         walletMapper = session.getMapper(GameWalletMapper.class);
@@ -181,6 +184,37 @@ class GameHubTest {
     private static Supplier<String> cyclingCodes(String... codes) {
         Deque<String> deque = new ArrayDeque<>(List.of(codes));
         return () -> deque.size() > 1 ? deque.poll() : deque.peek();
+    }
+
+    /**
+     * ops 目录版 mapper：每调用开/关一个会话（模拟生产 SqlSessionTemplate）。
+     * 常驻会话的 MyBatis 本地缓存会让 catalog.refresh() 永远读到旧行（GameOpsCatalogTest 实测踩过）。
+     */
+    private GameOpsMapper opsMapper() {
+        return (GameOpsMapper) java.lang.reflect.Proxy.newProxyInstance(
+            GameOpsMapper.class.getClassLoader(), new Class<?>[]{GameOpsMapper.class},
+            (proxy, method, args) -> {
+                try (SqlSession s = factory.openSession(true)) {
+                    return method.invoke(s.getMapper(GameOpsMapper.class), args);
+                }
+            });
+    }
+
+    /** 运营层扩展 Hub（2026-12-02 spec §5.2）：venue 门 + 目录价扣费。 */
+    private GameHub makeOpsHub(GameOpsCatalog ops) {
+        return new GameHub(mapper, clock::get, ZONE, profiles, wallet,
+            new GameSettlementService(matchMapper, session.getMapper(GameMatchPlayerMapper.class),
+                session.getMapper(GameProgressMapper.class),
+                session.getMapper(GameProfileMapper.class), wallet,
+                session.getMapper(GameShotMapper.class), ZONE),
+            Matchmaking.perCapacity(null, Map.of(2, 1L, 3, 1L, 4, 1L)),
+            cyclingCodes("111111", "222222", "333333"), Mulberry32.of(42), null, null,
+            null, false, ops);
+    }
+
+    /** 直改运营表（模拟 admin 写库；session 连接是 autocommit，改完 catalog.refresh 即见）。 */
+    private void sql(String stmt) throws Exception {
+        try (var st = session.getConnection().createStatement()) { st.executeUpdate(stmt); }
     }
 
     // ================================================================ 客户端夹具
@@ -905,6 +939,119 @@ class GameHubTest {
         hub.shutdown(); // 再停一次：Map 已删，不重复退
         assertEquals(100, balance(10));
         assertEquals(2, count("s1", "coins.now")); // fee + refund 各一条
+    }
+
+    // ================================================================ 运营层场地门（2026-12-02 spec §5.2）
+
+    /**
+     * Review Focus #1：game_venue 行停用后 queue.join 回 VENUE_CLOSED、分文不扣不入队；
+     * 已在队里的玩家不受影响（gate 只拦新入队）。
+     */
+    @Test
+    void 停用场地拒新入队回VENUE_CLOSED分文不扣() {
+        GameOpsCatalog ops = new GameOpsCatalog(opsMapper(), 30_000);
+        hub = makeOpsHub(ops);
+        fund(10, 100);
+        connect("s1", 10, null);
+        // 先正常进（目录有行）：扣 50
+        send("s1", "queue.join", "{\"capacity\":2,\"preset\":\"standard\",\"ticket\":\"standard\"}");
+        assertEquals(50, balance(10));
+        send("s1", "queue.leave", "{}");
+        assertEquals(100, balance(10));
+        // admin 停用该场地 → refresh 后目录解析不到
+        try {
+            sql("UPDATE game_venue SET enabled=0 WHERE capacity=2 AND preset='standard' AND ticket='standard'");
+        } catch (Exception e) { throw new IllegalStateException(e); }
+        ops.refresh();
+        assertNull(ops.venue(2, "standard", "standard"));
+        send("s1", "queue.join", "{\"capacity\":2,\"preset\":\"standard\",\"ticket\":\"standard\"}");
+        assertError("s1", "VENUE_CLOSED");
+        assertEquals(100, balance(10));            // 分文不扣
+        assertNull(hub.peekRoomOf("10"));         // 也没进任何桌/队列
+        // 其余场地照常可进（改一行不影响全局）
+        send("s1", "queue.join", "{\"capacity\":2,\"preset\":\"standard\",\"ticket\":\"advanced\"}");
+        assertEquals(0, balance(10));
+    }
+
+    /**
+     * R4：扣费按目录行取价（目录 fee=50 与常量同值时行为不变），
+     * game_match 落 ticket_fee/ticket_reward 快照列。
+     */
+    @Test
+    void 目录价扣费并快照进对局行() throws Exception {
+        GameOpsCatalog ops = new GameOpsCatalog(opsMapper(), 30_000);
+        hub = makeOpsHub(ops);
+        fund(10, 100);
+        fund(20, 100);
+        connect("s1", 10, null);
+        connect("s2", 20, null);
+        send("s1", "queue.join", "{\"capacity\":2,\"preset\":\"standard\",\"ticket\":\"standard\"}");
+        send("s2", "queue.join", "{\"capacity\":2,\"preset\":\"standard\",\"ticket\":\"standard\"}");
+        assertEquals(50, balance(10));            // 目录 fee=50（与 Coins.TICKETS 同值，上线零变化）
+        send("s1", "game.place", "{\"planes\":[{\"row\":2,\"col\":2}]}");
+        send("s2", "game.place", "{\"planes\":[{\"row\":7,\"col\":7}]}");
+        String winnerSid = turnOf("s1").equals("10") ? "s1" : "s2";
+        long winId = winnerSid.equals("s1") ? 10 : 20;
+        finishDuel("s1", "s2");
+        assertEquals(50 + 80 + 5, balance(winId)); // 目录 reward=80 的付费时点快照
+        try (var st = session.getConnection().createStatement();
+             var rs = st.executeQuery(
+                 "SELECT ticket, ticket_fee, ticket_reward FROM game_match WHERE ticket='standard'")) {
+            assertTrue(rs.next(), "对局行必须带门票快照");
+            assertEquals(50, rs.getInt(2));
+            assertEquals(80, rs.getInt(3));
+            assertFalse(rs.next(), "只此一局门票局");
+        }
+    }
+
+    /**
+     * R4 核心：付费之后 admin 改目录价（50→80/80→120），退款与胜奖都按付费时点快照
+     * （退 +50 / 胜奖 +80），绝不回读活配置。
+     */
+    @Test
+    void 付费后改价退款与胜奖仍按快照() throws Exception {
+        GameOpsCatalog ops = new GameOpsCatalog(opsMapper(), 30_000);
+        hub = makeOpsHub(ops);
+        fund(10, 200);
+        fund(20, 200);
+        connect("s1", 10, null);
+        connect("s2", 20, null);
+        send("s1", "queue.join", "{\"capacity\":2,\"preset\":\"standard\",\"ticket\":\"standard\"}");
+        send("s2", "queue.join", "{\"capacity\":2,\"preset\":\"standard\",\"ticket\":\"standard\"}");
+        assertEquals(150, balance(10));            // 付的是目录当时的 50
+        // admin 改价 + 刷新生效（改的是目录，不是这两张已付的票）
+        try {
+            sql("UPDATE game_venue SET fee=80, reward=120 WHERE capacity=2 AND preset='standard' AND ticket='standard'");
+        } catch (Exception e) { throw new IllegalStateException(e); }
+        ops.refresh();
+        assertEquals(80, ops.venue(2, "standard", "standard").fee());
+        // 组内快照一致 ⇒ Booked 也带 50/80（同队列键 ⇒ 同 venue 行）
+        send("s1", "game.place", "{\"planes\":[{\"row\":2,\"col\":2}]}");
+        send("s2", "game.place", "{\"planes\":[{\"row\":7,\"col\":7}]}");
+        String winnerSid = turnOf("s1").equals("10") ? "s1" : "s2";
+        long winId = winnerSid.equals("s1") ? 10 : 20;
+        long loseId = winId == 10 ? 20 : 10;
+        finishDuel("s1", "s2");
+        // 胜奖 = 付费时点的 80，不是改后的 120
+        assertEquals(150 + 80 + 5, balance(winId));
+        assertEquals(155, balance(loseId));
+    }
+
+    /** R4 退款腿：排队中改价后退队，退的还是付过的数额。 */
+    @Test
+    void 排队中改价离队仍按已付额退() throws Exception {
+        GameOpsCatalog ops = new GameOpsCatalog(opsMapper(), 30_000);
+        hub = makeOpsHub(ops);
+        fund(10, 200);
+        connect("s1", 10, null);
+        send("s1", "queue.join", "{\"capacity\":2,\"preset\":\"standard\",\"ticket\":\"standard\"}");
+        assertEquals(150, balance(10));
+        try {
+            sql("UPDATE game_venue SET fee=80 WHERE capacity=2 AND preset='standard' AND ticket='standard'");
+        } catch (Exception e) { throw new IllegalStateException(e); }
+        ops.refresh();
+        send("s1", "queue.leave", "{}");
+        assertEquals(200, balance(10));            // 退 50，不是 80
     }
 
     // ================================================================ 计分与推送顺序（hub-p3）

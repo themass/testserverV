@@ -91,9 +91,10 @@ public final class GameHub implements GameCommandSink {
     private final Map<Integer, HubOutbound.RoomLast> roomLast = new HashMap<>();
 
     // ------------------------------------------------ 门票（spec §廿二.3）
-    /** 排队中已付门票的 playerId → 门票档；成局转 ticketByTable，离队退款，二者互斥。 */
-    private final Map<String, Coins.TicketId> ticketQueue = new HashMap<>();
-    /** 门票桌 → 门票档与入座名单（首局未打完就关桌要按名单全退，评审 #2）。 */
+    /** 排队中已付门票的 playerId → 门票档 + 付费时点 fee/reward 快照（R4）；
+     *  成局转 ticketByTable，离队退款，二者互斥。 */
+    private final Map<String, HubOutbound.Paid> ticketQueue = new HashMap<>();
+    /** 门票桌 → 门票档、入座名单与付费时点 fee/reward 快照（首局未打完就关桌要按名单全退，评审 #2）。 */
     private final Map<String, HubOutbound.Booked> ticketByTable = new HashMap<>();
     /** 门票账目幂等键的单调序号（评审 #1）：同一毫秒多笔账互不吞并。 */
     private long ticketSeq = 0;
@@ -115,6 +116,8 @@ public final class GameHub implements GameCommandSink {
     private final GameAdService adService;
     /** prod=true：coin.adReward 必须带有效 challenge 过时序门（spec §5.4 弱信任腿）。 */
     private final boolean adRequireCallback;
+    /** 场地目录快照（运营层 §5.2，可空 = 走 Coins.TICKETS 常量、无 venue 门——旧测试/降级形态）。 */
+    private final GameOpsCatalog ops;
 
     /**
      * 跨季重置钩子（并行重构约定）：tick 每轮先交给它做 DB 侧翻页（生产实现就是
@@ -168,7 +171,7 @@ public final class GameHub implements GameCommandSink {
                    Supplier<String> roomCodeSupplier, DoubleSupplier rng,
                    SeasonResetHook seasonResetHook, TxRunner txRunner) {
         this(mapper, nowMs, zone, profiles, wallet, settlement, matchmaking,
-            roomCodeSupplier, rng, seasonResetHook, txRunner, null, false);
+            roomCodeSupplier, rng, seasonResetHook, txRunner, null, false, null);
     }
 
     /**
@@ -184,6 +187,24 @@ public final class GameHub implements GameCommandSink {
                    Supplier<String> roomCodeSupplier, DoubleSupplier rng,
                    SeasonResetHook seasonResetHook, TxRunner txRunner,
                    GameAdService adService, boolean adRequireCallback) {
+        this(mapper, nowMs, zone, profiles, wallet, settlement, matchmaking,
+            roomCodeSupplier, rng, seasonResetHook, txRunner, adService, adRequireCallback, null);
+    }
+
+    /**
+     * 运营层扩展构造（2026-12-02 spec §5.2，R4）。
+     *
+     * @param ops 场地目录快照；非 null = queue.join 先过 venue 门（无行/停用 → VENUE_CLOSED），
+     *            门票 fee/reward 取目录行并在扣费瞬间快照进 Paid/Booked；
+     *            null = 沿用 Coins.TICKETS 常量（无 venue 门——旧测试与降级形态）。
+     */
+    public GameHub(ObjectMapper mapper, LongSupplier nowMs, java.time.ZoneId zone,
+                   GameProfileService profiles, GameWalletService wallet,
+                   GameSettlementService settlement, Matchmaking matchmaking,
+                   Supplier<String> roomCodeSupplier, DoubleSupplier rng,
+                   SeasonResetHook seasonResetHook, TxRunner txRunner,
+                   GameAdService adService, boolean adRequireCallback,
+                   GameOpsCatalog ops) {
         this.mapper = mapper;
         this.nowMs = nowMs;
         this.zone = zone;
@@ -197,6 +218,7 @@ public final class GameHub implements GameCommandSink {
         this.txRunner = txRunner;
         this.adService = adService;
         this.adRequireCallback = adRequireCallback;
+        this.ops = ops;
     }
 
     /** 便捷构造：随机房间号 + 非确定随机源 + 无跨季钩子 + 无事务包装（测试请走全参构造注入确定性）。 */
@@ -565,18 +587,19 @@ public final class GameHub implements GameCommandSink {
     // ============================================================ 门票状态机（spec §4 / §6.1）
 
     private void refundTicket(String playerId) {
-        Coins.TicketId ticket = ticketQueue.remove(playerId);
-        if (ticket == null) return;
-        creditTicketRefund(playerId, ticket);
+        HubOutbound.Paid paid = ticketQueue.remove(playerId);
+        if (paid == null) return;
+        creditTicketRefund(playerId, paid);
     }
 
     /** 退款一笔：调用方已从 ticketQueue/ticketByTable 认领过这张票，防重复退。 */
-    private void creditTicketRefund(String playerId, Coins.TicketId ticket) {
+    private void creditTicketRefund(String playerId, HubOutbound.Paid paid) {
         long now = nowMs.getAsLong();
         // 退款豁免净增上限（Coins.netExempt）；幂等键带单调序号（评审 #1）——
         // 同一毫秒的两笔退款各退各的票，不互相吞；防重复退靠的是调用方的 Map remove
         long seq = ++ticketSeq;
-        GameWalletService.GrantResult r = settlement.refundTicket(Long.parseLong(playerId), ticket,
+        // 退款额 = 付费时点快照（R4）：admin 之后改 venue 价不影响已付门票退还的数额
+        GameWalletService.GrantResult r = settlement.refundTicket(Long.parseLong(playerId), paid.fee(),
             playerId + ":" + now + ":" + seq, now);
         // applied=0 不推空账变（评审 #6）：否则结算页出现"+0"闪条并覆盖有效提示
         if (r.applied() == 0) return;
@@ -592,17 +615,24 @@ public final class GameHub implements GameCommandSink {
         if (group.playerIds().size() < group.key().capacity()) {
             // 补位成局：门票全额退款、不给奖励（电脑局不产金币奖励）
             for (String id : group.playerIds()) {
-                if (ticket == ticketQueue.get(id)) refundTicket(id);
+                HubOutbound.Paid p = ticketQueue.get(id);
+                if (p != null && ticket == p.ticket()) refundTicket(id);
             }
             return;
         }
+        int fee = 0, reward = 0;
         for (String id : group.playerIds()) {
-            if (ticket != ticketQueue.get(id)) continue;
+            HubOutbound.Paid paid = ticketQueue.get(id);
+            if (paid == null || ticket != paid.ticket()) continue;
+            // 同队列键 ⇒ 同 venue 行 ⇒ 组内快照一致；取任意一份随 Booked 走（R4）
+            fee = paid.fee();
+            reward = paid.reward();
             ticketQueue.remove(id);
             // 真人门票局开局计数（补位退款不计数）；配额上限已在入队时用 canPlayTicket 把关
             wallet.bumpTicketPlays(Long.parseLong(id), now, zone);
         }
-        ticketByTable.put(roomCode, new HubOutbound.Booked(ticket, List.copyOf(group.playerIds())));
+        ticketByTable.put(roomCode,
+            new HubOutbound.Booked(ticket, List.copyOf(group.playerIds()), fee, reward));
     }
 
     // ============================================================ 桌子管道（spec §4）
@@ -775,9 +805,14 @@ public final class GameHub implements GameCommandSink {
             // 座位快照已没意义，按入座名单全额退款（§廿二.3 中途流局退款）
             HubOutbound.Booked booked = ticketByTable.remove(table.roomCode());
             if (booked != null) {
-                for (String id : booked.ids()) creditTicketRefund(id, booked.ticket());
+                for (String id : booked.ids()) creditTicketRefund(id, paidOf(booked));
             }
         }
+    }
+
+    /** 桌记账还原成退款原料（同队列键 ⇒ 组内快照一致，R4）。 */
+    private static HubOutbound.Paid paidOf(HubOutbound.Booked booked) {
+        return new HubOutbound.Paid(booked.ticket(), booked.fee(), booked.reward());
     }
 
     /**
@@ -805,9 +840,10 @@ public final class GameHub implements GameCommandSink {
         // rematch 是免费普通局。booked 只在全真人成组时登记，此刻按首局消费。
         HubOutbound.Booked booked = ticketByTable.remove(table.roomCode());
         Coins.TicketId ticket = (booked != null && !withBots) ? booked.ticket() : null;
+        int ticketReward = booked == null ? 0 : booked.reward();
         if (booked != null && withBots) {
             // 理论上不发生（门票只随全真人组入桌）；防御性退款，票不打水漂
-            for (String id : booked.ids()) creditTicketRefund(id, booked.ticket());
+            for (String id : booked.ids()) creditTicketRefund(id, paidOf(booked));
         }
 
         List<Long> humans = new ArrayList<>(humanIds.size());
@@ -823,7 +859,7 @@ public final class GameHub implements GameCommandSink {
         GameSettlementService.GameContext ctx = new GameSettlementService.GameContext(
             game.id(), table.kind(), game.mode().name().toLowerCase(),
             game.preset() == null ? null : game.preset().name().toLowerCase(),
-            table.capacity(), ticket, humans,
+            table.capacity(), ticket, ticketReward, humans,
             // LastGame.result 是桌子级 TableResult(reason,ranking,botIds)；
             // 结算上下文只要对局结果本体（botIds 已折进 withBots 判定），名次序原样保留。
             new GameTypes.GameResult(game.result().reason(), game.result().ranking()),
@@ -882,13 +918,17 @@ public final class GameHub implements GameCommandSink {
         }
         HubOutbound.Booked booked = ticketByTable.get(table.roomCode());
         final String ticketKey = booked == null ? null : booked.ticket().name().toLowerCase();
+        // 快照进 match 行（R4）：rematch 后 booked 已被首局消费，ticketFee/ticketReward 记 0
+        final int ticketFee = booked == null ? 0 : booked.fee();
+        final int ticketReward = booked == null ? 0 : booked.reward();
         // recordStart 与开局其余动作同事务（spec §6.12）；txRunner=null 直跑（测试/H2 autocommit）
         inTx(() -> {
             settlement.recordStart(gameId, Rank.seasonNumber(nowMs.getAsLong()),
                 table.engine().mode().name().toLowerCase(),
                 table.preset() == null ? null : table.preset().name().toLowerCase(),
                 table.capacity(), ticketKey,
-                table.rules().boardSize(), table.rules().planeCount(), nowMs.getAsLong(), seatUsers);
+                table.rules().boardSize(), table.rules().planeCount(), nowMs.getAsLong(), seatUsers,
+                ticketFee, ticketReward);
             return null;
         });
     }
@@ -974,6 +1014,12 @@ public final class GameHub implements GameCommandSink {
 
     // ============================================================ 匹配（spec §3 交接协议）
 
+    /** 场地三元组 → game_venue 行（wire 词表小写）。ops=null 回 null（走常量老路）。 */
+    private GameOpsCatalog.Venue venueOf(int capacity, Ruleset.PresetId preset, Coins.TicketId ticket) {
+        if (ops == null) return null;
+        return ops.venue(capacity, preset.name().toLowerCase(), ticket.name().toLowerCase());
+    }
+
     private void queueJoin(Session session, GameEnvelopeCodec.Inbound in, JsonNode data) {
         String playerId = session.playerId;
         long now = nowMs.getAsLong();
@@ -987,6 +1033,13 @@ public final class GameHub implements GameCommandSink {
             ? (presetTicket(data.get("ticket"))) : Coins.TicketId.FREE;
         if (data.has("ticket") && ticket == null) {
             error(session, in.seq(), GameErrorCode.BAD_SHAPE, "ticket 非法");
+            return;
+        }
+        // 场地门（运营层 §5.2，R1）：(capacity,preset,ticket) 无行或停用 → 拒进队。
+        // 只拦新 queue.join：已排队者照常成局，其费用按付费时点快照走（Review Focus #1）。
+        GameOpsCatalog.Venue venue = venueOf(capacity, preset, ticket);
+        if (ops != null && venue == null) {
+            error(session, in.seq(), GameErrorCode.VENUE_CLOSED, "该场地已关闭");
             return;
         }
         // 同队列重复入队是 no-op（不重扣门票）
@@ -1010,7 +1063,9 @@ public final class GameHub implements GameCommandSink {
             // 幂等键带单调序号（评审 #1）：同一毫秒 standard↔advanced 互切时，
             // 只用 now 会让第二笔撞上前一笔的 id、被幂等吞成 applied=0 → 白嫖高档票
             long feeSeq = ++ticketSeq;
-            int fee = Coins.TICKETS.get(ticket).fee();
+            // 费用取场地目录行（R4）；ops=null 回退 Coins.TICKETS 常量（旧行为）
+            int fee = venue != null ? venue.fee() : Coins.TICKETS.get(ticket).fee();
+            int reward = venue != null ? venue.reward() : Coins.TICKETS.get(ticket).reward();
             GameWalletService.GrantResult r = wallet.grant(session.userId, new Coins.CoinOp(
                 Coins.CoinReason.TICKET_FEE,
                 "ticket-fee:" + playerId + ":" + now + ":" + feeSeq, playerId, now, -fee), zone);
@@ -1024,7 +1079,8 @@ public final class GameHub implements GameCommandSink {
             }
             sendToPlayer(playerId, GameEvt.COINS_NOW, in.seq(),
                 HubOutbound.coinsNowNode(mapper, r.applied(), "ticket-fee", r.balance(), false));
-            ticketQueue.put(playerId, ticket);
+            // 付费时点快照随票走（R4）：之后的退款/胜奖都读这份 Paid，不再读活配置
+            ticketQueue.put(playerId, new HubOutbound.Paid(ticket, fee, reward));
         }
 
         // 匹配按隐藏 MMR 分桶（spec §21.2）。
@@ -1112,6 +1168,8 @@ public final class GameHub implements GameCommandSink {
      * 匹配推进（成组同 queueJoin 交接）→ 大厅列表合并推送。
      */
     public void tick(long now) {
+        // 运营目录到期重读（game.ops.refreshMs）：admin 改场地在下一个 tick 生效，无额外线程
+        if (ops != null) ops.maybeRefresh(now);
         resetSeasons(now);
         for (Table table : List.copyOf(tables.values())) {
             dispatchTable(table, table.tick(now));
@@ -1161,7 +1219,7 @@ public final class GameHub implements GameCommandSink {
         for (String roomCode : List.copyOf(ticketByTable.keySet())) {
             HubOutbound.Booked booked = ticketByTable.remove(roomCode);
             if (booked == null) continue;
-            for (String id : booked.ids()) creditTicketRefund(id, booked.ticket());
+            for (String id : booked.ids()) creditTicketRefund(id, paidOf(booked));
         }
         for (Session session : List.copyOf(sessions.values())) session.conn.close();
     }

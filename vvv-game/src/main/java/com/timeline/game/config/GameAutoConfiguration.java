@@ -7,6 +7,7 @@ import com.timeline.game.api.GameWebSocketHandler;
 import com.timeline.game.persistence.GameCoinLedgerMapper;
 import com.timeline.game.persistence.GameCheckinMapper;
 import com.timeline.game.persistence.GameMatchMapper;
+import com.timeline.game.persistence.GameOpsMapper;
 import com.timeline.game.persistence.GameMatchPlayerMapper;
 import com.timeline.game.persistence.GameProfileMapper;
 import com.timeline.game.persistence.GameProgressMapper;
@@ -16,6 +17,7 @@ import com.timeline.game.persistence.GameWalletMapper;
 import com.timeline.game.service.GameAdService;
 import com.timeline.game.service.GameCheckinService;
 import com.timeline.game.service.GameHub;
+import com.timeline.game.service.GameOpsCatalog;
 import com.timeline.game.service.GameProfileService;
 import com.timeline.game.service.GameSeasonService;
 import com.timeline.game.service.GameSettlementService;
@@ -146,6 +148,13 @@ public class GameAutoConfiguration {
         return bean;
     }
 
+    @Bean
+    public MapperFactoryBean<GameOpsMapper> gameOpsMapper(SqlSessionFactory factory) {
+        MapperFactoryBean<GameOpsMapper> bean = new MapperFactoryBean<>(GameOpsMapper.class);
+        bean.setSqlSessionFactory(factory);
+        return bean;
+    }
+
     // ---------------------------------------------------------------- 公共时钟
 
     /**
@@ -174,6 +183,16 @@ public class GameAutoConfiguration {
     public GameCheckinService gameCheckinService(GameCheckinMapper checkins,
                                                  GameWalletService wallet, ZoneId zone) {
         return new GameCheckinService(checkins, wallet, zone);
+    }
+
+    /**
+     * 运营目录（场地/规则预设的内存快照）：启动即读一次，之后由 Hub.tick 按
+     * game.ops.refreshMs 到期重读——admin 改表最迟一个刷新周期生效，无额外线程。
+     */
+    @Bean
+    public GameOpsCatalog gameOpsCatalog(GameOpsMapper ops,
+                                         @Value("${game.ops.refreshMs:30000}") long refreshMs) {
+        return new GameOpsCatalog(ops, refreshMs);
     }
 
     @Bean
@@ -207,9 +226,10 @@ public class GameAutoConfiguration {
                                                ZoneId zone, Clock clock,
                                                GameAdService adService,
                                                @Value("${game.ad.requireCallback:false}") boolean adRequireCallback,
-                                               GameCheckinService checkinService) {
+                                               GameCheckinService checkinService, GameOpsCatalog ops) {
         // HTTP 广告腿与 WS coin.adReward 共用 challenge 门与同一个 dev 开关（spec §5.4）。
-        return new GameApiController(tokens, profiles, zone, clock, adService, adRequireCallback, checkinService);
+        return new GameApiController(tokens, profiles, zone, clock, adService, adRequireCallback,
+            checkinService, ops);
     }
 
     // ---------------------------------------------------------------- 业务路由器
@@ -253,6 +273,7 @@ public class GameAutoConfiguration {
                            GameProfileService profiles, GameWalletService wallet,
                            GameSettlementService settlement, Matchmaking matchmaking,
                            GameSeasonService seasons, GameAdService adService,
+                           GameOpsCatalog ops,
                            @Value("${game.ad.requireCallback:false}") boolean adRequireCallback,
                            ObjectProvider<PlatformTransactionManager> txManagers) {
         GameHub.TxRunner tx = null;
@@ -268,7 +289,7 @@ public class GameAutoConfiguration {
         }
         return new GameHub(new com.fasterxml.jackson.databind.ObjectMapper(), clock::millis, zone,
             profiles, wallet, settlement, matchmaking,
-            null, null, seasons::sweep, tx, adService, adRequireCallback);
+            null, null, seasons::sweep, tx, adService, adRequireCallback, ops);
     }
 
     /**

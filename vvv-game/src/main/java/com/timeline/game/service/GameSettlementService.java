@@ -64,10 +64,12 @@ public final class GameSettlementService {
      * 结算上下文（Hub 在 gameOver 派发后构造，全部来自桌子状态，不经 DB 再读）：
      * humans = lastHumans 快照——中途离开者已被调用方剔除，不给星不记账（spec §4）；
      * withBots = kind==PRACTICE 或桌内有 bot；ticket 仅"全人类匹配桌首局"才非空
-     * （bot 局永不收/发门票，spec §4 门票状态机）。
+     * （bot 局永不收/发门票，spec §4 门票状态机）；
+     * ticketReward = **付费时点**的获胜奖励快照（R4：不回读 Coins.TICKETS 活配置——
+     * admin 改价只影响之后的付费，本局按玩家付票那一刻的价结算）。
      */
     public record GameContext(String gameId, GameTypes.TableKind kind, String mode, String preset,
-                              int capacity, Coins.TicketId ticket, List<Long> humans,
+                              int capacity, Coins.TicketId ticket, int ticketReward, List<Long> humans,
                               GameTypes.GameResult result, boolean withBots, long nowMs) {}
 
     /** 单个真人的结算摘要（Hub 推送 profile/rankChanged/coinsChanged 的数据源）。 */
@@ -88,11 +90,12 @@ public final class GameSettlementService {
      */
     public void recordStart(String gameId, int seasonNo, String mode, String preset, int capacity,
                             String ticket, int boardSize, int planeCount, long startedAtMs,
-                            List<Long> humanUserIds) {
+                            List<Long> humanUserIds, int ticketFee, int ticketReward) {
         int humans = 0;
         for (Long uid : humanUserIds) if (uid != null) humans++;
         matchMapper.insert(gameId, seasonNo, mode, preset == null ? "standard" : preset,
-            capacity, ticket == null ? "free" : ticket, boardSize, planeCount, startedAtMs, humans);
+            capacity, ticket == null ? "free" : ticket, boardSize, planeCount, startedAtMs, humans,
+            ticketFee, ticketReward);
         for (int seat = 0; seat < humanUserIds.size(); seat++) {
             Long userId = humanUserIds.get(seat);
             matchPlayerMapper.insert(gameId, seat, userId, userId == null ? 1 : 0,
@@ -199,12 +202,11 @@ public final class GameSettlementService {
                 ctx.nowMs(), Coins.GAME_GRANT), zone);
 
             // 门票胜奖：仅全人类匹配桌首局（ticket 由调用方保证只在那种局传入）；败者门票归公。
-            if (ctx.ticket() != null && win) {
-                int reward = Coins.TICKETS.get(ctx.ticket()).reward();
-                if (reward > 0) {
-                    walletService.grant(uid, new Coins.CoinOp(Coins.CoinReason.TICKET_WIN,
-                        "ticket-win:" + ctx.gameId() + ":" + uid, ctx.gameId(), ctx.nowMs(), reward), zone);
-                }
+            // 金额用 ctx.ticketReward（付费时点快照，R4），不回读 Coins.TICKETS。
+            if (ctx.ticket() != null && win && ctx.ticketReward() > 0) {
+                walletService.grant(uid, new Coins.CoinOp(Coins.CoinReason.TICKET_WIN,
+                    "ticket-win:" + ctx.gameId() + ":" + uid, ctx.gameId(), ctx.nowMs(),
+                    ctx.ticketReward()), zone);
             }
 
             matchPlayerMapper.updateResult(ctx.gameId(), uid, rank == Integer.MAX_VALUE ? null : rank,
@@ -220,13 +222,12 @@ public final class GameSettlementService {
     // ---------------------------------------------------------------- 门票退款
 
     /**
-     * 弃权/离队/补位退款（spec §4 门票状态机）：全额退 fee，
-     * entry_key = ticket-refund:{ref} 与扣费天然配对；TICKET_REFUND 在 Coins 内
-     * 原生豁免净增上限（还回的是自己的钱）。applied==0 时 Hub 不推送（spec §4）。
+     * 弃权/离队/补位退款（spec §4 门票状态机）：全额退 fee——**调用方传付费时点快照额**
+     * （R4：admin 改价不影响已付门票的退款额），entry_key = ticket-refund:{ref} 与扣费天然配对；
+     * TICKET_REFUND 在 Coins 内原生豁免净增上限（还回的是自己的钱）。applied==0 时 Hub 不推送（spec §4）。
      */
-    public GameWalletService.GrantResult refundTicket(long userId, Coins.TicketId ticket,
+    public GameWalletService.GrantResult refundTicket(long userId, int fee,
                                                       String matchIdOrRef, long nowMs) {
-        int fee = Coins.TICKETS.get(ticket).fee();
         return walletService.grant(userId, new Coins.CoinOp(Coins.CoinReason.TICKET_REFUND,
             "ticket-refund:" + matchIdOrRef, matchIdOrRef, nowMs, fee), zone);
     }

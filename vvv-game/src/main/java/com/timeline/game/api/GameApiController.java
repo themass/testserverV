@@ -3,6 +3,7 @@ package com.timeline.game.api;
 import com.timeline.game.config.GameTokenResolver;
 import com.timeline.game.service.GameAdService;
 import com.timeline.game.service.GameCheckinService;
+import com.timeline.game.service.GameOpsCatalog;
 import com.timeline.game.service.GameProfileService;
 import com.timeline.game.protocol.GameErrorCode;
 
@@ -38,22 +39,30 @@ public class GameApiController {
     private final GameAdService ad;                 // 可空：广告腿没装配时广告入口一律关
     private final boolean adRequireCallback;
     private final GameCheckinService checkin;       // 可空：打卡腿没装配时入口回 UNSUPPORTED
+    private final GameOpsCatalog ops;               // 可空：运营目录没装配时 /venues 回 UNSUPPORTED
 
     public GameApiController(GameTokenResolver tokens, GameProfileService profiles,
                              ZoneId zone, Clock clock) {
-        this(tokens, profiles, zone, clock, null, false, null);
+        this(tokens, profiles, zone, clock, null, false, null, null);
     }
 
     public GameApiController(GameTokenResolver tokens, GameProfileService profiles,
                              ZoneId zone, Clock clock,
                              GameAdService ad, boolean adRequireCallback) {
-        this(tokens, profiles, zone, clock, ad, adRequireCallback, null);
+        this(tokens, profiles, zone, clock, ad, adRequireCallback, null, null);
     }
 
     public GameApiController(GameTokenResolver tokens, GameProfileService profiles,
                              ZoneId zone, Clock clock,
                              GameAdService ad, boolean adRequireCallback,
                              GameCheckinService checkin) {
+        this(tokens, profiles, zone, clock, ad, adRequireCallback, checkin, null);
+    }
+
+    public GameApiController(GameTokenResolver tokens, GameProfileService profiles,
+                             ZoneId zone, Clock clock,
+                             GameAdService ad, boolean adRequireCallback,
+                             GameCheckinService checkin, GameOpsCatalog ops) {
         this.tokens = tokens;
         this.profiles = profiles;
         this.zone = zone;
@@ -61,6 +70,7 @@ public class GameApiController {
         this.ad = ad;
         this.adRequireCallback = adRequireCallback;
         this.checkin = checkin;
+        this.ops = ops;
     }
 
     private long nowMs() { return clock.millis(); }
@@ -144,6 +154,31 @@ public class GameApiController {
         if (r.error() != null) return GameResponse.fail(r.error(), null);
         return GameResponse.ok(Map.of("granted", r.granted(), "balance", r.balance(),
             "streak", r.view().streak(), "nextReward", r.view().nextReward()));
+    }
+
+    /**
+     * 场地目录（运营层 §5.3）：启用中的 (capacity,preset,ticket) 行 + fee/reward/label，
+     * 按 sort_order。客户端据此渲染专区；拿不到（旧 jar 404/UNSUPPORTED）回退打包常量。
+     * 鉴权同其余 game 路由（计划钉死），刻意不带 enabled 字段（只回真能进的场地）。
+     */
+    @GetMapping("/venues")
+    public GameResponse<java.util.List<Map<String, Object>>> venues(HttpServletRequest http) {
+        var user = authed(http);
+        if (user == null) return unauthorized();
+        var rows = venueRows();
+        return rows == null ? GameResponse.fail(GameErrorCode.UNSUPPORTED, null)
+            : GameResponse.ok(rows);
+    }
+
+    /** ops 未装配 → null（路由层转 UNSUPPORTED）。包内可测，同 adGate 的测试打法。 */
+    java.util.List<Map<String, Object>> venueRows() {
+        if (ops == null) return null;
+        var list = new java.util.ArrayList<Map<String, Object>>();
+        for (var v : ops.venues()) {
+            list.add(Map.of("capacity", v.capacity(), "preset", v.presetId(),
+                "ticket", v.ticketId(), "label", v.label(), "fee", v.fee(), "reward", v.reward()));
+        }
+        return list;
     }
 
     @GetMapping("/rank/list")

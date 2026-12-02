@@ -123,12 +123,20 @@ class GameSettlementServiceTest {
     private static GameSettlementService.GameContext ctx(String gameId, GameTypes.TableKind kind,
                                                          Coins.TicketId ticket, boolean withBots,
                                                          List<Long> humans, GameTypes.GameResult result) {
+        return ctx(gameId, kind, ticket, 0, withBots, humans, result);
+    }
+
+    /** ticketReward = 付费时点快照（R4）：门票局测试显式传额，普通局传 0。 */
+    private static GameSettlementService.GameContext ctx(String gameId, GameTypes.TableKind kind,
+                                                         Coins.TicketId ticket, int ticketReward,
+                                                         boolean withBots,
+                                                         List<Long> humans, GameTypes.GameResult result) {
         return new GameSettlementService.GameContext(gameId, kind, "duel", "standard", 2,
-            ticket, humans, result, withBots, AT);
+            ticket, ticketReward, humans, result, withBots, AT);
     }
 
     private void recordTwoHumans(String gameId) {
-        svc.recordStart(gameId, 1, "duel", "standard", 2, "free", 10, 1, START, List.of(10L, 20L));
+        svc.recordStart(gameId, 1, "duel", "standard", 2, "free", 10, 1, START, List.of(10L, 20L), 0, 0);
     }
 
     private long ledgerCount(long userId, String prefix) {
@@ -184,7 +192,7 @@ class GameSettlementServiceTest {
     void withBotsFreezesRankAndOnlyMovesTotalHits() {
         // TS profile.ts record() 185-200 行（有意差异以 TS 为准）：电脑局只涨 totalHits，
         // wins/losses/streak/scoringGames 与段位/MMR 全冻结（apply===null 分支外不发战绩）。
-        svc.recordStart("t2:1", 1, "practice", "standard", 2, "free", 10, 1, START, java.util.Arrays.asList(10L, null));
+        svc.recordStart("t2:1", 1, "practice", "standard", 2, "free", 10, 1, START, java.util.Arrays.asList(10L, null), 0, 0);
         GameSettlementService.GameContext c =
             ctx("t2:1", GameTypes.TableKind.PRACTICE, null, true, List.of(10L), duel10Beats20());
 
@@ -205,7 +213,7 @@ class GameSettlementServiceTest {
 
     @Test
     void withBotsSeatRowRecordsResultWithoutScoring() {
-        svc.recordStart("t2:2", 1, "practice", "standard", 2, "free", 10, 1, START, java.util.Arrays.asList(10L, null));
+        svc.recordStart("t2:2", 1, "practice", "standard", 2, "free", 10, 1, START, java.util.Arrays.asList(10L, null), 0, 0);
         svc.settle(ctx("t2:2", GameTypes.TableKind.PRACTICE, null, true, List.of(10L), duel10Beats20()));
 
         List<GameMatchPlayerMapper.SeatRow> seats = matchPlayerMapper.seatsOfMatch("t2:2");
@@ -267,7 +275,7 @@ class GameSettlementServiceTest {
     void ticketWinRewardPaidOnceToWinnerOnly() {
         recordTwoHumans("t4:1");
         GameSettlementService.SettleOutcome out = svc.settle(
-            ctx("t4:1", GameTypes.TableKind.MATCH, Coins.TicketId.STANDARD, false,
+            ctx("t4:1", GameTypes.TableKind.MATCH, Coins.TicketId.STANDARD, 80, false,
                 List.of(10L, 20L), duel10Beats20()));
         assertTrue(out.claimed());
         // 胜者：+5 完成币 + 80 门票胜奖；败者只损失门票费（这里没收，不在这结）。
@@ -288,13 +296,13 @@ class GameSettlementServiceTest {
         // 净增已到 499/500：普通 +50 会被截成 1，退款（还回自己的钱）必须整额 50 进、
         // net_gain 纹丝不动（Coins.netExempt 的落库验证，spec §6.1）。
         String day = Coins.dayKey(AT, ZONE);
-        svc.recordStart("t5:0", 1, "duel", "standard", 2, "standard", 10, 1, START, List.of(30L));
+        svc.recordStart("t5:0", 1, "duel", "standard", 2, "standard", 10, 1, START, List.of(30L), 50, 80);
         walletMapper.insertInitial(30L, day);
         walletMapper.addBalance(30L, 10); // 先垫 10 币当"被扣过门票"的余额基线
         walletMapper.casUpdateDay(30L, day, 0, 0, 0, 0, 499, day);
 
         GameWalletService.GrantResult r =
-            svc.refundTicket(30L, Coins.TicketId.STANDARD, "t5:0", AT);
+            svc.refundTicket(30L, 50, "t5:0", AT);
         assertEquals(50, r.applied());
         assertFalse(r.capped());
         assertEquals(60, r.balance());

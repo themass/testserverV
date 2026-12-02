@@ -231,7 +231,7 @@ class GamePersistenceH2Test {
     @Test
     void matchClaimSettlementSecondClaimReturnsZero() throws Exception {
         GameMatchMapper m = session.getMapper(GameMatchMapper.class);
-        m.insert("t1:1", 1, "duel", "standard", 2, "free", 8, 3, 1_795_000_000_000L, 2);
+        m.insert("t1:1", 1, "duel", "standard", 2, "free", 8, 3, 1_795_000_000_000L, 2, 0, 0);
         // 结算抢占 CAS：第一个抢到（1 行），第二个人必须读到 0 行然后走"读回既成结果"。
         assertEquals(1, m.claimSettlement("t1:1"));
         assertEquals(0, m.claimSettlement("t1:1"));
@@ -253,19 +253,28 @@ class GamePersistenceH2Test {
         assertEquals(2, row.humanCount());
 
         // 非正常收尾走 markClosed，不碰 finished（结算与否只归 claim CAS 管）。
-        m.insert("t1:2", 1, "melee", "beginner", 4, "standard", 8, 3, 1_795_000_001_000L, 3);
+        // 快照列（V004）：standard 票付费时点 fee=50/reward=80 随行走。
+        m.insert("t1:2", 1, "melee", "beginner", 4, "standard", 8, 3, 1_795_000_001_000L, 3, 50, 80);
         assertEquals(1, m.markClosed("t1:2", "disbanded", 1_795_000_002_000L, 1000));
         GameMatchMapper.MatchRow closed = m.match("t1:2");
         assertEquals("disbanded", closed.closeReason());
         assertEquals(0, closed.finished());          // markClosed 不碰 finished：结算仍归 CAS 管
         assertEquals(1_795_000_002_000L, closed.endedAtMs()); // markClosed 显式写入的结束时刻
+        // V004 快照列 round-trip：付费时点的 fee/reward 原样躺在行里，与活配置无关（R4）。
+        try (Statement st = session.getConnection().createStatement();
+             ResultSet rs = st.executeQuery(
+                 "SELECT ticket_fee, ticket_reward FROM game_match WHERE match_id='t1:2'")) {
+            rs.next();
+            assertEquals(50, rs.getInt(1));
+            assertEquals(80, rs.getInt(2));
+        }
     }
 
     @Test
     void seatsAndRecentMapNullableColumnsPositionally() {
         GameMatchMapper mm = session.getMapper(GameMatchMapper.class);
         GameMatchPlayerMapper pm = session.getMapper(GameMatchPlayerMapper.class);
-        mm.insert("t2:1", 1, "duel", "standard", 2, "free", 8, 3, 1_795_000_010_000L, 1);
+        mm.insert("t2:1", 1, "duel", "standard", 2, "free", 8, 3, 1_795_000_010_000L, 1, 0, 0);
         pm.insert("t2:1", 0, 21L, 0, 1, null, 12, 1, 1, 1200, 1216, 1);
         // 电脑座位：user_id / final_rank / eliminated_round / mmr_* 全 NULL。
         pm.insert("t2:1", 1, null, 1, null, 3, 4, 0, 0, null, null, 0);
