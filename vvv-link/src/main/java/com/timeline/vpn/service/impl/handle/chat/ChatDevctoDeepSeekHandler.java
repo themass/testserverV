@@ -43,7 +43,7 @@ public class    ChatDevctoDeepSeekHandler extends BaseChatHandleProxy {
 
     @Override
     protected void doStream(BaseQuery baseQuery, String prompt, String msgId, long sessionId, SseEmitter emitter, Function<String, Long> onComplete) throws Exception {
-        streamOpenAiCompatible(url, apiKey + apiKey2 + apiKey1, "deepseek-v3.2", prompt,
+        streamOpenAiCompatible(url, apiKey + apiKey2 + apiKey1, "deepseek-flash", prompt,
                 "你是一个智能AI小助手", 0.2, 0.5, 3000, msgId, sessionId, "ChatDevctoDeepSeekHandler", emitter, onComplete);
     }
 
@@ -52,7 +52,7 @@ public class    ChatDevctoDeepSeekHandler extends BaseChatHandleProxy {
         chatMessageList.add(new ChatMsg("system","你是一个智能AI小助手"));
 
         ChatMessages chatMessages = new ChatMessages();
-        chatMessages.setModel("deepseek-v3.2");
+        chatMessages.setModel("deepseek-flash");
         chatMessages.setTopP(0.5);
         chatMessages.setMaxTokens(3000);
         chatMessages.setTemperature(0.2);
@@ -71,7 +71,7 @@ public class    ChatDevctoDeepSeekHandler extends BaseChatHandleProxy {
         okhttp3.Response response = httpClient.newCall(httpRequest).execute();
         String res = response.body().string();
         ChatVo vo = JsonUtil.readValue(res,ChatVo.class);
-        checkReply("ChatDevctoDeepSeekHandler", "deepseek-v3.2", prompt, response.code(), res, vo);
+        checkReply("ChatDevctoDeepSeekHandler", "deepseek-flash", prompt, response.code(), res, vo);
         LOGGER.info("ChatDevctoDeepSeekHandler Devcto-deepseek  chat 回复 : "+vo.getChoices());
         if(vo.getChoices()!=null&&vo.getChoices().size()>0){
             Choice choice =  vo.getChoices().get(0);
