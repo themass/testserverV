@@ -29,6 +29,22 @@ public interface PoetryMapper {
     List<ContentItem> timeline(@Param("type") String type, @Param("fromYear") int fromYear,
                               @Param("toYear") int toYear, @Param("fetchLimit") int fetchLimit, @Param("offset") int offset);
 
+    /** Timeline option C: UNKNOWN-date WORKs placed by their ACCEPTED author's span. Never touches
+     *  the work's own year columns — the answer is a presentation aid, so it is not stored anywhere.
+     *  (#{type} IS NULL OR #{type}='WORK'): a caller filtered to PERSON must not receive works. */
+    @Select("SELECT w.id,w.title,a.id AS author_id,a.title AS author_name,"
+        + "a.start_year AS author_start_year,a.end_year AS author_end_year,'AUTHOR' AS positioned_by "
+        + "FROM poetry_work_author wa "
+        + "JOIN poetry_content w ON w.id=wa.work_id AND w.entity_type='WORK' AND " + PUBLIC_WORK + " "
+        + "JOIN poetry_content a ON a.id=wa.person_id AND a.entity_type='PERSON' AND " + PUBLIC_PERSON + " "
+        + "WHERE wa.attribution='ACCEPTED' AND a.start_year IS NOT NULL AND a.end_year IS NOT NULL "
+        + "AND w.time_precision='UNKNOWN' AND (#{type} IS NULL OR #{type}='WORK') "
+        + "AND a.start_year <= #{toYear} AND a.end_year >= #{fromYear} "
+        + "ORDER BY a.start_year,w.id" + PAGE)
+    List<PositionedWork> authorPositioned(@Param("type") String type, @Param("fromYear") int fromYear,
+                                          @Param("toYear") int toYear, @Param("fetchLimit") int fetchLimit,
+                                          @Param("offset") int offset);
+
     @Select("SELECT w.id,w.genre,dc.id AS dynasty_id,pc.id AS creation_place_id FROM poetry_work w "
         + "JOIN poetry_content c ON c.id=w.id AND c.entity_type='WORK' "
         + "LEFT JOIN poetry_content dc ON dc.id=w.dynasty_id AND dc.status='PUBLISHED' "

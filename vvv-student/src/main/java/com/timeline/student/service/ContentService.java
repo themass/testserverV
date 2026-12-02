@@ -47,7 +47,14 @@ public class ContentService {
 
     public TimelineView timeline(String type, int from, int to, int limit, int offset) {
         Timeline t = catalog.timeline(type, from, to, limit, offset);
-        return new TimelineView(t.results(), t.coverage(), t.includesUnknownDates(), t.coverageNotice(), mapper.lessonWorkIds());
+        // Positioned works cross the module line as student shapes: the poetry record is not wire format.
+        var positioned = t.authorPositioned();
+        var mapped = new Page<PositionedWork>(positioned.items().stream()
+            .map(p -> new PositionedWork(p.id(), p.title(), p.authorId(),
+                p.authorName(), p.authorStartYear(), p.authorEndYear(), p.positionedBy())).toList(),
+            positioned.limit(), positioned.offset(), positioned.hasMore());
+        return new TimelineView(t.results(), mapped, t.coverage(), t.includesUnknownDates(),
+            t.coverageNotice(), mapper.lessonWorkIds());
     }
 
     public Overview overview() {

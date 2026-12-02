@@ -33,8 +33,16 @@ public final class PoetryModels {
         }
     }
     /** coverage comes from poetry_coverage rows, not from a string baked into Java. */
-    public record Timeline(Page<ContentItem> results, List<Coverage> coverage, boolean includesUnknownDates,
-                           String coverageNotice) {}
+    public record Timeline(Page<ContentItem> results, Page<PositionedWork> authorPositioned,
+                           List<Coverage> coverage, boolean includesUnknownDates, String coverageNotice) {}
+    /**
+     * A WORK with time_precision='UNKNOWN' that the timeline may place by its ACCEPTED author's span
+     * (decision docs/timeline-visibility-2026-12-03.md option C). Only facts travel: the author's span.
+     * Where to put the point is a presentation choice, so no position year is sent and the work's own
+     * year columns stay NULL in the database — positioning is not dating.
+     */
+    public record PositionedWork(String id, String title, String authorId, String authorName,
+                                 Integer authorStartYear, Integer authorEndYear, String positionedBy) {}
     /** Plain JSON. Intentionally independent of legacy JsonResult's DevApp/AES context. */
     public record Response<T>(int errno, T data, String error) {
         public static <T> Response<T> ok(T data) { return new Response<>(0, data, null); }

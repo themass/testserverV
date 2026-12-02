@@ -105,6 +105,44 @@ class PoetryIntegrationTest {
         assertTrue(catalog.timeline(null, 759, 760, 20, 0).results().items().isEmpty());
         assertEquals(2, catalog.contents(null, 20, 0).items().size());
     }
+    // 时间轴 C 案（docs/timeline-visibility-2026-12-03.md）：系年 UNKNOWN 的诗可以按
+    // 作者年代放置，但库里 WORK 行绝不写年份——放置信息只在响应的 authorPositioned 列表里，
+    // 且只有 ACCEPTED 的作者归属才作数（放置权跟审核走，不自己造门）。
+    @Test void unknownDateWorkPositionedByAuthorNeedsAcceptedAttribution() {
+        reviewNode("work-chun-wang"); reviewNode("person-du-fu");
+        jdbc.update("UPDATE poetry_content SET start_year=712,end_year=770,time_precision='RANGE' WHERE id='person-du-fu'");
+        // 归属还是种子里的 PENDING：不放置。
+        assertTrue(catalog.timeline(null, 750, 760, 20, 0).authorPositioned().items().isEmpty());
+        jdbc.update("UPDATE poetry_work_author SET attribution='ACCEPTED' WHERE work_id='work-chun-wang'");
+        var pos = catalog.timeline(null, 750, 760, 20, 0).authorPositioned();
+        assertEquals(1, pos.items().size());
+        var p = pos.items().getFirst();
+        assertEquals("work-chun-wang", p.id());
+        assertEquals("AUTHOR", p.positionedBy());
+        assertEquals("person-du-fu", p.authorId());
+        assertEquals(712, p.authorStartYear());
+        assertEquals(770, p.authorEndYear());
+        // 放置不等于写作：主列表绝不因此多出这首诗（PERSON 本来就在轴上，不算），库里也没有年份。
+        assertTrue(catalog.timeline(null, 750, 760, 20, 0).results().items().stream()
+            .noneMatch(i -> i.id().equals("work-chun-wang")));
+        assertNull(jdbc.queryForObject("SELECT start_year FROM poetry_content WHERE id='work-chun-wang'", Integer.class));
+    }
+    @Test void authorPositioningIgnoresUnpublishedPartsAndTypeFilters() {
+        // 作者未发布：不放置。
+        jdbc.update("UPDATE poetry_content SET start_year=712,end_year=770,time_precision='RANGE' WHERE id='person-du-fu'");
+        jdbc.update("UPDATE poetry_work_author SET attribution='ACCEPTED' WHERE work_id='work-chun-wang'");
+        assertTrue(catalog.timeline(null, 750, 760, 20, 0).authorPositioned().items().isEmpty());
+        // 诗未发布：不放置。
+        reviewNode("person-du-fu");
+        assertTrue(catalog.timeline(null, 750, 760, 20, 0).authorPositioned().items().isEmpty());
+        reviewNode("work-chun-wang");
+        assertEquals(1, catalog.timeline(null, 750, 760, 20, 0).authorPositioned().items().size());
+        // 指定了类型筛选（PERSON 等）：主查询在筛，放置一路只在不过滤或筛 WORK 时给。
+        assertTrue(catalog.timeline("PERSON", 750, 760, 20, 0).authorPositioned().items().isEmpty());
+        // 作者窗与查询窗不相交：不放置。
+        assertTrue(catalog.timeline(null, 600, 610, 20, 0).authorPositioned().items().isEmpty());
+    }
+
     @Test void claimsNeedEvidenceAndSelectedClaimMustBelongToItsProperty() {
         reviewNode("work-chun-wang"); reviewClaim("claim-chun-wang-author");
         assertTrue(catalog.claims("work-chun-wang", 20, 0).items().isEmpty());

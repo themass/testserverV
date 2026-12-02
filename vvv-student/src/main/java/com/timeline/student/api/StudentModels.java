@@ -42,8 +42,17 @@ public final class StudentModels {
                        List<AnnotationItem> annotations, List<BackgroundItem> backgrounds, List<Relation> relations,
                        List<DateClaim> writtenAt, String coverageNotice, List<String> warnings) {}
 
-    public record TimelineView(Page<ContentItem> results, List<Coverage> coverage, boolean includesUnknownDates,
+    /**
+     * authorPositioned: works with no recorded composition year that the timeline may place by their
+     * ACCEPTED author's lifetime (timeline option C). Only the author's span travels — no position year,
+     * because where the point sits is a presentation choice, not a fact. The front end must label every
+     * such point "系年不详，按作者年代放置"; it says nothing about when the poem was written.
+     */
+    public record TimelineView(Page<ContentItem> results, Page<PositionedWork> authorPositioned,
+                               List<Coverage> coverage, boolean includesUnknownDates,
                                String coverageNotice, List<String> lessonWorkIds) {}
+    public record PositionedWork(String id, String title, String authorId, String authorName,
+                                 Integer authorStartYear, Integer authorEndYear, String positionedBy) {}
 
     /** "全貌" (overview) is composed from published items only; an empty list means "not covered yet". */
     public record Overview(List<ContentItem> dynasties, List<ContentItem> people, List<ContentItem> works,

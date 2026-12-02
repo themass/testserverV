@@ -49,6 +49,7 @@ public class PoetryCatalog {
             throw new BadRequest("Timeline bounds must be within -9999..9999 and span at most 5000 years");
         // An empty coverage list is itself the answer: nothing is declared covered yet.
         return new Timeline(Page.from(mapper.timeline(type(type), from, to, limit + 1, offset), limit, offset),
+            Page.from(mapper.authorPositioned(type(type), from, to, limit + 1, offset), limit, offset),
             List.copyOf(mapper.coverages(type(type), COVERAGE_ROWS, 0)), false, COVERAGE_NOTICE);
     }
     public WorkDetail work(String id) {
