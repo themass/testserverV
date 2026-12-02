@@ -181,8 +181,8 @@ public class GameAutoConfiguration {
     public GameProfileService gameProfileService(GameProfileMapper profile, GameProgressMapper progress,
                                                  GameWalletMapper wallet, GameCoinLedgerMapper ledger,
                                                  GameMatchMapper match, GameSeasonService seasons,
-                                                 ZoneId zone) {
-        return new GameProfileService(profile, progress, wallet, ledger, match, seasons, zone);
+                                                 GameWalletService walletService, ZoneId zone) {
+        return new GameProfileService(profile, progress, wallet, ledger, match, seasons, walletService, zone);
     }
 
     // ---------------------------------------------------------------- HTTP

@@ -135,7 +135,9 @@ class GameHubTest {
         wallet = new GameWalletService(walletMapper, session.getMapper(GameCoinLedgerMapper.class));
         profiles = new GameProfileService(session.getMapper(GameProfileMapper.class),
             session.getMapper(GameProgressMapper.class), walletMapper,
-            session.getMapper(GameCoinLedgerMapper.class), matchMapper, null, ZONE);
+            session.getMapper(GameCoinLedgerMapper.class), matchMapper, null, null, ZONE);
+            // 登录礼腿对 Hub 测试关（walletService=null）：对局用例的余额断言不掺 +50；
+            // 登录礼本身由 LoginGrantWiringTest 在服务层钉住。
         // 默认开补位（1ms 即补）；queueTimeout 用例另行建"补位关闭"的 Hub
         hub = makeHub(Matchmaking.perCapacity(null, Map.of(2, 1L, 3, 1L, 4, 1L)),
             cyclingCodes("111111", "222222", "333333", "444444", "555555",

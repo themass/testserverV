@@ -26,7 +26,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 class GameApiControllerHealthTest {
 
     private static GameApiController controller(GameProfileMapper mapper) {
-        var profiles = new GameProfileService(mapper, null, null, null, null, null, ZoneOffset.UTC);
+        var profiles = new GameProfileService(mapper, null, null, null, null, null, null, ZoneOffset.UTC);
         return new GameApiController(null, profiles, ZoneOffset.UTC, Clock.fixed(Instant.EPOCH, ZoneOffset.UTC));
     }
 
