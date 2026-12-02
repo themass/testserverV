@@ -26,7 +26,8 @@ public final class GameOpsCatalog {
     public record Preset(String id, String label, int boardSize, int planeCount,
                          int turnSeconds, boolean hintAllowed, boolean enabled) {}
 
-    private record Snapshot(List<Venue> venues, Map<String, Venue> byKey, List<Preset> presets) {}
+    private record Snapshot(List<Venue> venues, List<Venue> open, Map<String, Venue> byKey,
+                            List<Preset> presets) {}
 
     private static String key(int capacity, String presetId, String ticketId) {
         return capacity + ":" + presetId + ":" + ticketId;
@@ -35,7 +36,7 @@ public final class GameOpsCatalog {
     private final GameOpsMapper mapper;
     private final long refreshMs;
     private final AtomicLong lastRefreshMs = new AtomicLong(0); // 0 ⇒ 构造后首次 maybeRefresh 必刷
-    private volatile Snapshot snap = new Snapshot(List.of(), Map.of(), List.of());
+    private volatile Snapshot snap = new Snapshot(List.of(), List.of(), Map.of(), List.of());
 
     public GameOpsCatalog(GameOpsMapper mapper, long refreshMs) {
         this.mapper = mapper;
@@ -49,15 +50,23 @@ public final class GameOpsCatalog {
             .map(r -> new Venue(r.capacity(), r.preset(), r.ticket(), r.label(),
                 r.fee(), r.reward(), r.enabled() != 0, r.sortOrder()))
             .collect(Collectors.toUnmodifiableList());
-        // 键唯一性由 uk_game_venue 保证；(capacity,preset,ticket) 三元组与 Matchmaking.QueueKey 同形（R1）。
-        Map<String, Venue> byKey = venues.stream().filter(Venue::enabled)
-            .collect(Collectors.toUnmodifiableMap(
-                v -> key(v.capacity(), v.presetId(), v.ticketId()), Function.identity()));
         List<Preset> presets = mapper.presets().stream()
             .map(r -> new Preset(r.id(), r.label(), r.boardSize(), r.planeCount(),
                 r.turnSeconds(), r.hintAllowed() != 0, r.enabled() != 0))
             .collect(Collectors.toUnmodifiableList());
-        this.snap = new Snapshot(venues, byKey, presets);
+        // preset 停用级联其 venue（§5.3"被引用时禁删只停"的执行方式）：
+        // 目录里场地可进 = 行 enabled 且其 preset enabled。
+        var presetOn = presets.stream().filter(Preset::enabled)
+            .map(Preset::id).collect(Collectors.toUnmodifiableSet());
+        // 键唯一性由 uk_game_venue 保证；(capacity,preset,ticket) 三元组与 Matchmaking.QueueKey 同形（R1）。
+        Map<String, Venue> byKey = venues.stream()
+            .filter(v -> v.enabled() && presetOn.contains(v.presetId()))
+            .collect(Collectors.toUnmodifiableMap(
+                v -> key(v.capacity(), v.presetId(), v.ticketId()), Function.identity()));
+        this.snap = new Snapshot(venues,
+            venues.stream().filter(v -> v.enabled() && presetOn.contains(v.presetId()))
+                .collect(Collectors.toUnmodifiableList()),
+            byKey, presets);
     }
 
     /** 距上次重载 >= refreshMs 才刷（Hub tick 每拍调；返回是否刷了，测试与日志用）。 */
@@ -70,17 +79,32 @@ public final class GameOpsCatalog {
         return true;
     }
 
-    /** 启用场地，sort_order 升序（大厅展示）。 */
+    /** 可进场地（行启用且其 preset 启用），sort_order 升序（大厅展示）。 */
     public List<Venue> venues() {
-        return snap.venues.stream().filter(Venue::enabled).collect(Collectors.toList());
+        return snap.open;
     }
 
-    /** 解析三元组；无行或停用 → null（queue.join 回 VENUE_CLOSED）。 */
+    /** 全量场地行（含停用）——admin 列表用（§5.4：要看到停用行才能恢复）。 */
+    public List<Venue> allVenues() {
+        return snap.venues;
+    }
+
+    /** 解析三元组；无行或停用（含 preset 级联）→ null（queue.join 回 VENUE_CLOSED）。 */
     public Venue venue(int capacity, String presetId, String ticketId) {
         return snap.byKey.get(key(capacity, presetId, ticketId));
     }
 
     public List<Preset> presets() {
         return snap.presets;
+    }
+
+    /** 按 id 取预设行（含停用；Hub 成桌取规则用——停用与否由 venue 门把关）。 */
+    public Preset preset(String id) {
+        for (Preset p : snap.presets) if (p.id().equals(id)) return p;
+        return null;
+    }
+
+    public long refreshMs() {
+        return refreshMs;
     }
 }

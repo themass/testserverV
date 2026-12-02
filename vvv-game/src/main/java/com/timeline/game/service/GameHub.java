@@ -1135,7 +1135,7 @@ public final class GameHub implements GameCommandSink {
      */
     private void formMatch(Session session, Matchmaking.Grouped group) {
         Table table = newTable(GameTypes.TableKind.MATCH, group.key().capacity(),
-            Ruleset.PRESETS.get(group.key().preset()), false, group.key().preset());
+            presetRules(group.key().preset()), false, group.key().preset());
         settleQueueIntoTable(group, table.roomCode());
         joinTable(table, group.playerIds(), group.botSeats(), group.key().preset());
     }
@@ -1324,6 +1324,22 @@ public final class GameHub implements GameCommandSink {
         } catch (IllegalArgumentException e) {
             return null;
         }
+    }
+
+    /**
+     * 档位规则取法（运营层 §5.3，2026-12-02）：目录里有该 preset 行就用目录值——admin
+     * 改 boardSize/turnSeconds 等下一局成桌即生效；目录没有该行走打包常量（旧行为）。
+     * enabled 不参与这里判定：能不能进由 queue.join 的 venue 门把关（含 preset 级联停用）。
+     */
+    private Ruleset.RuleSet presetRules(Ruleset.PresetId preset) {
+        if (ops != null) {
+            var p = ops.preset(preset.name().toLowerCase());
+            if (p != null) {
+                return new Ruleset.RuleSet(p.boardSize(), p.planeCount(),
+                    p.turnSeconds(), p.hintAllowed());
+            }
+        }
+        return Ruleset.PRESETS.get(preset);
     }
 
     private static Coins.TicketId presetTicket(JsonNode node) {

@@ -1,10 +1,12 @@
 package com.timeline.game.config;
 
+import com.timeline.game.api.GameAdminController;
 import com.timeline.game.api.GameApiController;
 import com.timeline.game.api.GameCommandSink;
 import com.timeline.game.api.GameHandshakeInterceptor;
 import com.timeline.game.api.GameWebSocketHandler;
 import com.timeline.game.persistence.GameCoinLedgerMapper;
+import com.timeline.game.persistence.GameAdminLogMapper;
 import com.timeline.game.persistence.GameCheckinMapper;
 import com.timeline.game.persistence.GameMatchMapper;
 import com.timeline.game.persistence.GameOpsMapper;
@@ -155,6 +157,13 @@ public class GameAutoConfiguration {
         return bean;
     }
 
+    @Bean
+    public MapperFactoryBean<GameAdminLogMapper> gameAdminLogMapper(SqlSessionFactory factory) {
+        MapperFactoryBean<GameAdminLogMapper> bean = new MapperFactoryBean<>(GameAdminLogMapper.class);
+        bean.setSqlSessionFactory(factory);
+        return bean;
+    }
+
     // ---------------------------------------------------------------- 公共时钟
 
     /**
@@ -230,6 +239,21 @@ public class GameAutoConfiguration {
         // HTTP 广告腿与 WS coin.adReward 共用 challenge 门与同一个 dev 开关（spec §5.4）。
         return new GameApiController(tokens, profiles, zone, clock, adService, adRequireCallback,
             checkinService, ops);
+    }
+
+    /**
+     * /api/game/v1/admin 路由族（运营层 §5.3/§5.4）。注册方式与 GameApiController 同款：
+     * vvv-link 只扫 com.timeline.vpn.*，@RestController 组件扫描够不到 com.timeline.game，
+     * 所以经 @Bean 挂上。AdminTokenSource 可空——宿主没配（vvv-link 的 GameAdminLinkConfig
+     * 接 Secrets.get("game.admin.token")）时整族 ADMIN_DISABLED，"未配置即关闭"。
+     */
+    @Bean
+    public GameAdminController gameAdminController(GameOpsMapper opsMapper, GameOpsCatalog catalog,
+                                                   GameHub hub, GameAdminLogMapper auditLog,
+                                                   ObjectProvider<AdminTokenSource> tokenSource,
+                                                   Clock clock) {
+        return new GameAdminController(opsMapper, catalog, hub, auditLog,
+            tokenSource.getIfAvailable(), clock);
     }
 
     // ---------------------------------------------------------------- 业务路由器

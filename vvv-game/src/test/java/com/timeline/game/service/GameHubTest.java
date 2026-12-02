@@ -1066,6 +1066,26 @@ class GameHubTest {
         assertEquals(200, balance(10));            // 退 50，不是 80
     }
 
+    /**
+     * §5.3 写路径闭环：admin 改 preset 参数（经 catalog refresh）后，下一局成桌的规则
+     * 取目录值（桌子快照 rules 可见）——预设不再只是展示目录。种子四行与打包常量同值，
+     * 所以"没改过"的旧测试行为不变；这里改 turn_seconds 证明改过的生效。
+     */
+    @Test
+    void 改preset参数后成桌规则取目录值() throws Exception {
+        GameOpsCatalog ops = new GameOpsCatalog(opsMapper(), 30_000);
+        hub = makeOpsHub(ops);
+        sql("UPDATE game_rule_preset SET turn_seconds=10, board_size=6 WHERE id='beginner'");
+        ops.refresh();
+        connect("s1", 10, null);
+        connect("s2", 20, null);
+        send("s1", "queue.join", "{\"capacity\":2,\"preset\":\"beginner\",\"ticket\":\"free\"}");
+        send("s2", "queue.join", "{\"capacity\":2,\"preset\":\"beginner\",\"ticket\":\"free\"}");
+        JsonNode rules = tableOf("s1").path("rules");
+        assertEquals(6, rules.path("boardSize").asInt());
+        assertEquals(10, rules.path("turnSeconds").asInt());
+    }
+
     // ================================================================ 房间 TTL 与房间管理（运营层 §5.1/§5.4）
 
     /**
