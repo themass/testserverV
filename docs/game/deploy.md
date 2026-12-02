@@ -1,17 +1,24 @@
-# 部署实况（2026-11-23 加固上线后）
+# 部署实况（2026-12-02 mboot 口径校正）
 
-## 0. 进程守护（本轮新增）
+## 0. 进程启动与重发（jar 唯一入口 = mboot）
 
-jar 与 nginx 均已交 systemd 托管（`enabled + active`，崩溃 5s 自拉起、开机自启）：
+**jar 的重发/启动一律走 `mboot`**（web 用户，`/home/web/bin/mboot`），绝不手工换 jar、绝不手工 `java -jar`：
 
-```bash
-systemctl status vvv-link        # jar：User=web，JDK=/home/web/local/jdk-21.0.3，日志 journalctl -u vvv-link -f
-systemctl status nginx           # 二进制沿用 /root/local/nginx-1.24.0（非 apt 包），Type=forking 跟 /var/run/nginx.pid
+```
+mboot = 停旧进程（pgrep vvv-link-1.0.0-SNAPSHOT.jar，kill→等10s→强杀）
+      → cd /home/web/webroot/testserverV && git pull --ff-only
+      → mvn -q -DskipTests clean package
+      → setsid nohup java -Dspring.profiles.active=prod \
+            -Dsecrets.file=/home/web/webroot/testserverV/secrets.properties \
+            -jar vvv-link/target/vvv-link-1.0.0-SNAPSHOT.jar
+      → 探活 http://127.0.0.1:8888/api/poetry/v1/coverage（200/401 即起，约2分钟）
 ```
 
-**改配置/换包一律走 systemctl**（`systemctl restart vvv-link` / `nginx -t && systemctl reload nginx`），别再手工 `java -jar` / `./nginx` 起——手起进程 systemd 会视为孤儿并可能重复拉起。
+（2026-11-23 本节写的 systemd `vvv-link` 托管口径**已过时**——现进程由 mboot 起，
+服务器 checkout 也从 `/home/web/work/testserverV` 挪到 `/home/web/webroot/testserverV`。）
+nginx 仍是 `/root/local/nginx-1.24.0`（`nginx -t && systemctl reload nginx`）。
 
-## 1. 后端 jar（✅ 2026-11-23 加固版已上线）
+## 1. 后端 jar（✅ 2026-11-23 加固版已上线；重发口径见 §0）
 
 本轮上线内容（commit 0cffb626，vvv-game 376/376 + vvv-link 107/107 绿）：
 
@@ -24,12 +31,13 @@ systemctl status nginx           # 二进制沿用 /root/local/nginx-1.24.0（�
 - **token 滑动续期**：游戏侧鉴权成功即 EXPIRE 重置 24h（活跃不掉线，闲置 24h 过期回登录页）。
 - **allowed-origins**（bootstrap.yml）：`https://api.sspacee.com,https://localhost,https://game.sspacee.com`。
 
-jar 在 `/home/web/work/testserverV/vvv-link/target/`（旧包备份 `.bak-20261123`）。换包流程：
+换包（= mboot，web 用户执行；代码先推 `testjava_springboot`）：
 
 ```bash
-# 本地：mvn package -DskipTests → scp 到 /home/web/work/testserverV/vvv-link-new.jar
-# 服务器：mv 换名（保备份）→ chown web:web → systemctl restart vvv-link
-curl -s https://api.sspacee.com/vvv/api/game/v1/health   # 期望 {"module":true,"mysql":true,"redis":true}
+# 本机 push 后，应用机：
+su - web -c mboot
+# 自检：
+curl -s http://127.0.0.1:8888/api/game/v1/health   # errno 0 才算通
 ```
 
 ## 2. H5 前端（✅ 玩家入口 = 独立页面域名）

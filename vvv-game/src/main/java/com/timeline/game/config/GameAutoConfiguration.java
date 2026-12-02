@@ -1,11 +1,16 @@
 package com.timeline.game.config;
 
+import com.timeline.game.api.GameAdminController;
 import com.timeline.game.api.GameApiController;
 import com.timeline.game.api.GameCommandSink;
 import com.timeline.game.api.GameHandshakeInterceptor;
 import com.timeline.game.api.GameWebSocketHandler;
 import com.timeline.game.persistence.GameCoinLedgerMapper;
+import com.timeline.game.persistence.GameAdminLogMapper;
+import com.timeline.game.persistence.GameCampaignMapper;
+import com.timeline.game.persistence.GameCheckinMapper;
 import com.timeline.game.persistence.GameMatchMapper;
+import com.timeline.game.persistence.GameOpsMapper;
 import com.timeline.game.persistence.GameMatchPlayerMapper;
 import com.timeline.game.persistence.GameProfileMapper;
 import com.timeline.game.persistence.GameProgressMapper;
@@ -13,7 +18,10 @@ import com.timeline.game.persistence.GameSeasonMapper;
 import com.timeline.game.persistence.GameShotMapper;
 import com.timeline.game.persistence.GameWalletMapper;
 import com.timeline.game.service.GameAdService;
+import com.timeline.game.service.GameCampaignService;
+import com.timeline.game.service.GameCheckinService;
 import com.timeline.game.service.GameHub;
+import com.timeline.game.service.GameOpsCatalog;
 import com.timeline.game.service.GameProfileService;
 import com.timeline.game.service.GameSeasonService;
 import com.timeline.game.service.GameSettlementService;
@@ -137,6 +145,34 @@ public class GameAutoConfiguration {
         return bean;
     }
 
+    @Bean
+    public MapperFactoryBean<GameCheckinMapper> gameCheckinMapper(SqlSessionFactory factory) {
+        MapperFactoryBean<GameCheckinMapper> bean = new MapperFactoryBean<>(GameCheckinMapper.class);
+        bean.setSqlSessionFactory(factory);
+        return bean;
+    }
+
+    @Bean
+    public MapperFactoryBean<GameOpsMapper> gameOpsMapper(SqlSessionFactory factory) {
+        MapperFactoryBean<GameOpsMapper> bean = new MapperFactoryBean<>(GameOpsMapper.class);
+        bean.setSqlSessionFactory(factory);
+        return bean;
+    }
+
+    @Bean
+    public MapperFactoryBean<GameAdminLogMapper> gameAdminLogMapper(SqlSessionFactory factory) {
+        MapperFactoryBean<GameAdminLogMapper> bean = new MapperFactoryBean<>(GameAdminLogMapper.class);
+        bean.setSqlSessionFactory(factory);
+        return bean;
+    }
+
+    @Bean
+    public MapperFactoryBean<GameCampaignMapper> gameCampaignMapper(SqlSessionFactory factory) {
+        MapperFactoryBean<GameCampaignMapper> bean = new MapperFactoryBean<>(GameCampaignMapper.class);
+        bean.setSqlSessionFactory(factory);
+        return bean;
+    }
+
     // ---------------------------------------------------------------- 公共时钟
 
     /**
@@ -162,13 +198,39 @@ public class GameAutoConfiguration {
     }
 
     @Bean
+    public GameCheckinService gameCheckinService(GameCheckinMapper checkins,
+                                                 GameWalletService wallet, ZoneId zone) {
+        return new GameCheckinService(checkins, wallet, zone);
+    }
+
+    /**
+     * 运营目录（场地/规则预设的内存快照）：启动即读一次，之后由 Hub.tick 按
+     * game.ops.refreshMs 到期重读——admin 改表最迟一个刷新周期生效，无额外线程。
+     */
+    @Bean
+    public GameOpsCatalog gameOpsCatalog(GameOpsMapper ops,
+                                         @Value("${game.ops.refreshMs:30000}") long refreshMs) {
+        return new GameOpsCatalog(ops, refreshMs);
+    }
+
+    @Bean
     public GameSettlementService gameSettlementService(GameMatchMapper match,
                                                        GameMatchPlayerMapper matchPlayer,
                                                        GameProgressMapper progress,
                                                        GameProfileMapper profile,
                                                        GameWalletService wallet,
-                                                       GameShotMapper shot, ZoneId zone) {
-        return new GameSettlementService(match, matchPlayer, progress, profile, wallet, shot, zone);
+                                                       GameShotMapper shot,
+                                                       GameCampaignMapper campaignProgress,
+                                                       ZoneId zone) {
+        return new GameSettlementService(match, matchPlayer, progress, profile, wallet, shot,
+            campaignProgress, zone);
+    }
+
+    /** 闯关进度服务（运营层 §5.5）：解锁判定与进度视图；写腿在结算服务（campaignProgress 直连 mapper）。 */
+    @Bean
+    public GameCampaignService gameCampaignService(GameCampaignMapper campaignMapper,
+                                                   GameOpsCatalog catalog) {
+        return new GameCampaignService(campaignMapper, catalog);
     }
 
     @Bean
@@ -181,8 +243,8 @@ public class GameAutoConfiguration {
     public GameProfileService gameProfileService(GameProfileMapper profile, GameProgressMapper progress,
                                                  GameWalletMapper wallet, GameCoinLedgerMapper ledger,
                                                  GameMatchMapper match, GameSeasonService seasons,
-                                                 ZoneId zone) {
-        return new GameProfileService(profile, progress, wallet, ledger, match, seasons, zone);
+                                                 GameWalletService walletService, ZoneId zone) {
+        return new GameProfileService(profile, progress, wallet, ledger, match, seasons, walletService, zone);
     }
 
     // ---------------------------------------------------------------- HTTP
@@ -191,9 +253,26 @@ public class GameAutoConfiguration {
     public GameApiController gameApiController(GameTokenResolver tokens, GameProfileService profiles,
                                                ZoneId zone, Clock clock,
                                                GameAdService adService,
-                                               @Value("${game.ad.requireCallback:false}") boolean adRequireCallback) {
+                                               @Value("${game.ad.requireCallback:false}") boolean adRequireCallback,
+                                               GameCheckinService checkinService, GameOpsCatalog ops) {
         // HTTP 广告腿与 WS coin.adReward 共用 challenge 门与同一个 dev 开关（spec §5.4）。
-        return new GameApiController(tokens, profiles, zone, clock, adService, adRequireCallback);
+        return new GameApiController(tokens, profiles, zone, clock, adService, adRequireCallback,
+            checkinService, ops);
+    }
+
+    /**
+     * /api/game/v1/admin 路由族（运营层 §5.3/§5.4）。注册方式与 GameApiController 同款：
+     * vvv-link 只扫 com.timeline.vpn.*，@RestController 组件扫描够不到 com.timeline.game，
+     * 所以经 @Bean 挂上。AdminTokenSource 可空——宿主没配（vvv-link 的 GameAdminLinkConfig
+     * 接 Secrets.get("game.admin.token")）时整族 ADMIN_DISABLED，"未配置即关闭"。
+     */
+    @Bean
+    public GameAdminController gameAdminController(GameOpsMapper opsMapper, GameOpsCatalog catalog,
+                                                   GameHub hub, GameAdminLogMapper auditLog,
+                                                   ObjectProvider<AdminTokenSource> tokenSource,
+                                                   Clock clock) {
+        return new GameAdminController(opsMapper, catalog, hub, auditLog,
+            tokenSource.getIfAvailable(), clock);
     }
 
     // ---------------------------------------------------------------- 业务路由器
@@ -237,7 +316,10 @@ public class GameAutoConfiguration {
                            GameProfileService profiles, GameWalletService wallet,
                            GameSettlementService settlement, Matchmaking matchmaking,
                            GameSeasonService seasons, GameAdService adService,
+                           GameOpsCatalog ops, GameCampaignService campaignService,
                            @Value("${game.ad.requireCallback:false}") boolean adRequireCallback,
+                           @Value("${game.room.idleTtlMs:600000}") long roomIdleTtlMs,
+                           @Value("${game.room.activeTtlMs:14400000}") long roomActiveTtlMs,
                            ObjectProvider<PlatformTransactionManager> txManagers) {
         GameHub.TxRunner tx = null;
         PlatformTransactionManager tm = txManagers.getIfAvailable();
@@ -252,7 +334,8 @@ public class GameAutoConfiguration {
         }
         return new GameHub(new com.fasterxml.jackson.databind.ObjectMapper(), clock::millis, zone,
             profiles, wallet, settlement, matchmaking,
-            null, null, seasons::sweep, tx, adService, adRequireCallback);
+            null, null, seasons::sweep, tx, adService, adRequireCallback, ops,
+            new GameHub.RoomTtl(roomIdleTtlMs, roomActiveTtlMs), campaignService);
     }
 
     /**

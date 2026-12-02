@@ -20,14 +20,15 @@ public interface GameMatchMapper {
                      int scoring) {}
 
     @Insert("INSERT INTO game_match (match_id, season_no, mode, preset, capacity, ticket, "
-        + "board_size, plane_count, started_at_ms, human_count) "
+        + "board_size, plane_count, started_at_ms, human_count, ticket_fee, ticket_reward) "
         + "VALUES (#{matchId}, #{seasonNo}, #{mode}, #{preset}, #{capacity}, #{ticket}, "
-        + "#{boardSize}, #{planeCount}, #{startedAtMs}, #{humanCount})")
+        + "#{boardSize}, #{planeCount}, #{startedAtMs}, #{humanCount}, #{ticketFee}, #{ticketReward})")
     int insert(@Param("matchId") String matchId, @Param("seasonNo") int seasonNo,
                @Param("mode") String mode, @Param("preset") String preset,
                @Param("capacity") int capacity, @Param("ticket") String ticket,
                @Param("boardSize") int boardSize, @Param("planeCount") int planeCount,
-               @Param("startedAtMs") long startedAtMs, @Param("humanCount") int humanCount);
+               @Param("startedAtMs") long startedAtMs, @Param("humanCount") int humanCount,
+               @Param("ticketFee") int ticketFee, @Param("ticketReward") int ticketReward);
 
     /**
      * 结算抢占 CAS（data-model.md）：finished=0 → 1 抢到才许发币/结星，返回 0 = 已有人结过，

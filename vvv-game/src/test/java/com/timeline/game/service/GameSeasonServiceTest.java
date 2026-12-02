@@ -204,7 +204,7 @@ class GameSeasonServiceTest {
         seed(30L, 1, 5, 0, 1200);
         var profiles = session.getMapper(GameProfileMapper.class);
         var matches = session.getMapper(GameMatchMapper.class);
-        var ps = new GameProfileService(profiles, progress, wallet, ledger, matches, svc, ZONE);
+        var ps = new GameProfileService(profiles, progress, wallet, ledger, matches, svc, null, ZONE);
         profiles.upsertProfile(30L, "老李");
         // 首读即懒翻页：发 (5+1)×50=300、降级 (4,4)。
         var view = ps.profile(30L, "老李", S2);
@@ -221,7 +221,7 @@ class GameSeasonServiceTest {
         seed(31L, 1, 2, 0, 1200);
         var profiles = session.getMapper(GameProfileMapper.class);
         var ps = new GameProfileService(profiles, progress, wallet, ledger,
-            session.getMapper(GameMatchMapper.class), null, ZONE);
+            session.getMapper(GameMatchMapper.class), null, null, ZONE);
         profiles.upsertProfile(31L, "老张");
         var view = ps.profile(31L, "老张", S2);
         // 没接赛季服务：如实回旧季段位，不翻页不发币（测试/降级形态）。

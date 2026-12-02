@@ -3,6 +3,7 @@ package com.timeline.game.service;
 import com.timeline.game.domain.Coins;
 import com.timeline.game.domain.GameTypes;
 import com.timeline.game.domain.Rank;
+import com.timeline.game.persistence.GameCampaignMapper;
 import com.timeline.game.persistence.GameMatchMapper;
 import com.timeline.game.persistence.GameMatchPlayerMapper;
 import com.timeline.game.persistence.GameProfileMapper;
@@ -42,6 +43,8 @@ public final class GameSettlementService {
     private final GameWalletService walletService;
     /** game_shot 落库（可空 = 不记逐发明细：纯内存装配/单测）；写入在 settle 抢占之后、同事务。 */
     private final GameShotMapper shotMapper;
+    /** 闯关进度（可空 = campaign 分支不落进度，只发币腿也要求非空才发；运营层 §5.5）。 */
+    private final GameCampaignMapper campaignProgress;
     private final ZoneId zone;
 
     public GameSettlementService(GameMatchMapper matchMapper,
@@ -51,12 +54,25 @@ public final class GameSettlementService {
                                  GameWalletService walletService,
                                  GameShotMapper shotMapper,
                                  ZoneId zone) {
+        this(matchMapper, matchPlayerMapper, progressMapper, profileMapper, walletService,
+            shotMapper, null, zone);
+    }
+
+    public GameSettlementService(GameMatchMapper matchMapper,
+                                 GameMatchPlayerMapper matchPlayerMapper,
+                                 GameProgressMapper progressMapper,
+                                 GameProfileMapper profileMapper,
+                                 GameWalletService walletService,
+                                 GameShotMapper shotMapper,
+                                 GameCampaignMapper campaignProgress,
+                                 ZoneId zone) {
         this.matchMapper = matchMapper;
         this.matchPlayerMapper = matchPlayerMapper;
         this.progressMapper = progressMapper;
         this.profileMapper = profileMapper;
         this.walletService = walletService;
         this.shotMapper = shotMapper;
+        this.campaignProgress = campaignProgress;
         this.zone = zone;
     }
 
@@ -64,11 +80,25 @@ public final class GameSettlementService {
      * 结算上下文（Hub 在 gameOver 派发后构造，全部来自桌子状态，不经 DB 再读）：
      * humans = lastHumans 快照——中途离开者已被调用方剔除，不给星不记账（spec §4）；
      * withBots = kind==PRACTICE 或桌内有 bot；ticket 仅"全人类匹配桌首局"才非空
-     * （bot 局永不收/发门票，spec §4 门票状态机）。
+     * （bot 局永不收/发门票，spec §4 门票状态机）；
+     * ticketReward = **付费时点**的获胜奖励快照（R4：不回读 Coins.TICKETS 活配置——
+     * admin 改价只影响之后的付费，本局按玩家付票那一刻的价结算）；
+     * campaignSeq = 闯关关号（运营层 §5.5，R5）：非 null 时胜局走闯关发币+进度腿，
+     * 不吃 GAME_GRANT、不动段位（段位腿已被 withBots=true 冻结，这里再显式跳过完成币）。
      */
     public record GameContext(String gameId, GameTypes.TableKind kind, String mode, String preset,
-                              int capacity, Coins.TicketId ticket, List<Long> humans,
-                              GameTypes.GameResult result, boolean withBots, long nowMs) {}
+                              int capacity, Coins.TicketId ticket, int ticketReward, List<Long> humans,
+                              GameTypes.GameResult result, boolean withBots, long nowMs,
+                              Integer campaignSeq) {
+
+        /** 非闯关局的旧形态（campaignSeq=null）。 */
+        public GameContext(String gameId, GameTypes.TableKind kind, String mode, String preset,
+                           int capacity, Coins.TicketId ticket, int ticketReward, List<Long> humans,
+                           GameTypes.GameResult result, boolean withBots, long nowMs) {
+            this(gameId, kind, mode, preset, capacity, ticket, ticketReward, humans, result,
+                withBots, nowMs, null);
+        }
+    }
 
     /** 单个真人的结算摘要（Hub 推送 profile/rankChanged/coinsChanged 的数据源）。 */
     public record PlayerDelta(long userId, int deltaStar, int coinApplied, boolean coinCapped) {}
@@ -88,11 +118,12 @@ public final class GameSettlementService {
      */
     public void recordStart(String gameId, int seasonNo, String mode, String preset, int capacity,
                             String ticket, int boardSize, int planeCount, long startedAtMs,
-                            List<Long> humanUserIds) {
+                            List<Long> humanUserIds, int ticketFee, int ticketReward) {
         int humans = 0;
         for (Long uid : humanUserIds) if (uid != null) humans++;
         matchMapper.insert(gameId, seasonNo, mode, preset == null ? "standard" : preset,
-            capacity, ticket == null ? "free" : ticket, boardSize, planeCount, startedAtMs, humans);
+            capacity, ticket == null ? "free" : ticket, boardSize, planeCount, startedAtMs, humans,
+            ticketFee, ticketReward);
         for (int seat = 0; seat < humanUserIds.size(); seat++) {
             Long userId = humanUserIds.get(seat);
             matchPlayerMapper.insert(gameId, seat, userId, userId == null ? 1 : 0,
@@ -194,22 +225,49 @@ public final class GameSettlementService {
             }
 
             // 完成币：人人 +5，bot 局也发（spec §4/§6.1）；日上限与净增封顶在 applyCoin 内。
-            GameWalletService.GrantResult coin = walletService.grant(uid, new Coins.CoinOp(
-                Coins.CoinReason.GAME, "game:" + ctx.gameId() + ":" + uid, ctx.gameId(),
-                ctx.nowMs(), Coins.GAME_GRANT), zone);
+            // 例外（R5）：闯关局不吃 GAME_GRANT——闯关奖励走下面 campaign 腿，
+            // 否则一关两次发币（完成币 + 关卡奖励）背离 §5.5 的定价口径。
+            int coinApplied = 0;
+            boolean coinCapped = false;
+            if (ctx.campaignSeq() == null) {
+                GameWalletService.GrantResult coin = walletService.grant(uid, new Coins.CoinOp(
+                    Coins.CoinReason.GAME, "game:" + ctx.gameId() + ":" + uid, ctx.gameId(),
+                    ctx.nowMs(), Coins.GAME_GRANT), zone);
+                coinApplied = coin.applied();
+                coinCapped = coin.capped();
+            }
+
+            // 闯关胜局（运营层 §5.5，R5）：发关卡奖励（uk campaign:{uid}:{seq}——重放 applied=0，
+            // 计划钉死"重放同关第二次结算 granted=0"）+ 进度行（best_moves 取小=本局发数，
+            // 由 game_shot 计数传入）。CAMPAIGN 豁免净增封顶（Coins.netExempt）。
+            if (ctx.campaignSeq() != null && win) {
+                int moves = shotMapper == null ? 0
+                    : (int) shotMapper.countUserShots(ctx.gameId(), uid);
+                int reward = campaignProgress == null ? 0
+                    : java.util.Objects.requireNonNullElse(campaignProgress.rewardCoins(ctx.campaignSeq()), 0);
+                if (reward > 0) {
+                    var granted = walletService.grant(uid, new Coins.CoinOp(Coins.CoinReason.CAMPAIGN,
+                        "campaign:" + uid + ":" + ctx.campaignSeq(), ctx.gameId(), ctx.nowMs(),
+                        reward), zone);
+                    coinApplied = granted.applied();
+                    coinCapped = granted.capped();
+                }
+                if (campaignProgress != null) {
+                    campaignProgress.upsertWin(uid, ctx.campaignSeq(), moves);
+                }
+            }
 
             // 门票胜奖：仅全人类匹配桌首局（ticket 由调用方保证只在那种局传入）；败者门票归公。
-            if (ctx.ticket() != null && win) {
-                int reward = Coins.TICKETS.get(ctx.ticket()).reward();
-                if (reward > 0) {
-                    walletService.grant(uid, new Coins.CoinOp(Coins.CoinReason.TICKET_WIN,
-                        "ticket-win:" + ctx.gameId() + ":" + uid, ctx.gameId(), ctx.nowMs(), reward), zone);
-                }
+            // 金额用 ctx.ticketReward（付费时点快照，R4），不回读 Coins.TICKETS。
+            if (ctx.ticket() != null && win && ctx.ticketReward() > 0) {
+                walletService.grant(uid, new Coins.CoinOp(Coins.CoinReason.TICKET_WIN,
+                    "ticket-win:" + ctx.gameId() + ":" + uid, ctx.gameId(), ctx.nowMs(),
+                    ctx.ticketReward()), zone);
             }
 
             matchPlayerMapper.updateResult(ctx.gameId(), uid, rank == Integer.MAX_VALUE ? null : rank,
                 eliminatedRound, hits, win ? 1 : 0, deltaStar, p.mmr(), mmrAfter, scoring ? 1 : 0);
-            deltas.add(new PlayerDelta(uid, deltaStar, coin.applied(), coin.capped()));
+            deltas.add(new PlayerDelta(uid, deltaStar, coinApplied, coinCapped));
         }
 
         matchMapper.markClosed(ctx.gameId(), "finished", ctx.nowMs(),
@@ -220,13 +278,12 @@ public final class GameSettlementService {
     // ---------------------------------------------------------------- 门票退款
 
     /**
-     * 弃权/离队/补位退款（spec §4 门票状态机）：全额退 fee，
-     * entry_key = ticket-refund:{ref} 与扣费天然配对；TICKET_REFUND 在 Coins 内
-     * 原生豁免净增上限（还回的是自己的钱）。applied==0 时 Hub 不推送（spec §4）。
+     * 弃权/离队/补位退款（spec §4 门票状态机）：全额退 fee——**调用方传付费时点快照额**
+     * （R4：admin 改价不影响已付门票的退款额），entry_key = ticket-refund:{ref} 与扣费天然配对；
+     * TICKET_REFUND 在 Coins 内原生豁免净增上限（还回的是自己的钱）。applied==0 时 Hub 不推送（spec §4）。
      */
-    public GameWalletService.GrantResult refundTicket(long userId, Coins.TicketId ticket,
+    public GameWalletService.GrantResult refundTicket(long userId, int fee,
                                                       String matchIdOrRef, long nowMs) {
-        int fee = Coins.TICKETS.get(ticket).fee();
         return walletService.grant(userId, new Coins.CoinOp(Coins.CoinReason.TICKET_REFUND,
             "ticket-refund:" + matchIdOrRef, matchIdOrRef, nowMs, fee), zone);
     }

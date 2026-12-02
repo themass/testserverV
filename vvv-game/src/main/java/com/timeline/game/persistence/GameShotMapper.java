@@ -31,6 +31,11 @@ public interface GameShotMapper {
     @Select("SELECT COUNT(*) FROM game_shot WHERE match_id = #{matchId}")
     long countByMatch(@Param("matchId") String matchId);
 
+    /** 某一真人本局发数（闯关 best_moves 口径，运营层 §5.5）。不重载 countByMatch：
+     *  MyBatis 语句按方法名寻址，mapper 接口禁止同名重载。 */
+    @Select("SELECT COUNT(*) FROM game_shot WHERE match_id = #{matchId} AND by_user = #{byUser}")
+    long countUserShots(@Param("matchId") String matchId, @Param("byUser") long byUser);
+
     /** 一局全部明细，按全局发炮序返回（回放与测试口径）。 */
     @Select("SELECT by_user, target_user, row_no, col_no, result, plane_id, at_ms FROM game_shot "
         + "WHERE match_id = #{matchId} ORDER BY seq")

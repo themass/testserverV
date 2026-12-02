@@ -26,7 +26,9 @@ public enum GameCmd {
     RANK_LIST("rank.list"),
     COINS_LEDGER("coins.ledger"),
     COIN_AD_REWARD("coin.adReward"),
-    AD_START("ad.start");
+    AD_START("ad.start"),
+    CAMPAIGN_START("campaign.start"),
+    CAMPAIGN_STATE("campaign.state");
 
     public final String wire;
 

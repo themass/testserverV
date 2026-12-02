@@ -14,8 +14,10 @@ import com.timeline.game.domain.Coins;
 import com.timeline.game.domain.Mulberry32;
 import com.timeline.game.domain.Rank;
 import com.timeline.game.persistence.GameCoinLedgerMapper;
+import com.timeline.game.persistence.GameCampaignMapper;
 import com.timeline.game.persistence.GameMatchMapper;
 import com.timeline.game.persistence.GameMatchPlayerMapper;
+import com.timeline.game.persistence.GameOpsMapper;
 import com.timeline.game.persistence.GameProfileMapper;
 import com.timeline.game.persistence.GameProgressMapper;
 import com.timeline.game.persistence.GameSeasonMapper;
@@ -77,6 +79,7 @@ class GameHubTest {
     private final AtomicLong clock = new AtomicLong(AT);
 
     private SqlSession session;
+    private SqlSessionFactory factory;
     private GameMatchMapper matchMapper;
     private GameWalletMapper walletMapper;
     private GameWalletService wallet;
@@ -128,14 +131,18 @@ class GameHubTest {
         cfg.addMapper(GameMatchPlayerMapper.class);
         cfg.addMapper(GameSeasonMapper.class);
         cfg.addMapper(GameShotMapper.class);
-        SqlSessionFactory factory = new SqlSessionFactoryBuilder().build(cfg);
+        cfg.addMapper(GameOpsMapper.class);
+        cfg.addMapper(GameCampaignMapper.class);
+        factory = new SqlSessionFactoryBuilder().build(cfg);
         session = factory.openSession(true);
         matchMapper = session.getMapper(GameMatchMapper.class);
         walletMapper = session.getMapper(GameWalletMapper.class);
         wallet = new GameWalletService(walletMapper, session.getMapper(GameCoinLedgerMapper.class));
         profiles = new GameProfileService(session.getMapper(GameProfileMapper.class),
             session.getMapper(GameProgressMapper.class), walletMapper,
-            session.getMapper(GameCoinLedgerMapper.class), matchMapper, null, ZONE);
+            session.getMapper(GameCoinLedgerMapper.class), matchMapper, null, null, ZONE);
+            // 登录礼腿对 Hub 测试关（walletService=null）：对局用例的余额断言不掺 +50；
+            // 登录礼本身由 LoginGrantWiringTest 在服务层钉住。
         // 默认开补位（1ms 即补）；queueTimeout 用例另行建"补位关闭"的 Hub
         hub = makeHub(Matchmaking.perCapacity(null, Map.of(2, 1L, 3, 1L, 4, 1L)),
             cyclingCodes("111111", "222222", "333333", "444444", "555555",
@@ -179,6 +186,77 @@ class GameHubTest {
     private static Supplier<String> cyclingCodes(String... codes) {
         Deque<String> deque = new ArrayDeque<>(List.of(codes));
         return () -> deque.size() > 1 ? deque.poll() : deque.peek();
+    }
+
+    /**
+     * ops 目录版 mapper：每调用开/关一个会话（模拟生产 SqlSessionTemplate）。
+     * 常驻会话的 MyBatis 本地缓存会让 catalog.refresh() 永远读到旧行（GameOpsCatalogTest 实测踩过）。
+     */
+    private GameOpsMapper opsMapper() {
+        return (GameOpsMapper) java.lang.reflect.Proxy.newProxyInstance(
+            GameOpsMapper.class.getClassLoader(), new Class<?>[]{GameOpsMapper.class},
+            (proxy, method, args) -> {
+                try (SqlSession s = factory.openSession(true)) {
+                    return method.invoke(s.getMapper(GameOpsMapper.class), args);
+                }
+            });
+    }
+
+    /** 运营层扩展 Hub（2026-12-02 spec §5.2）：venue 门 + 目录价扣费。 */
+    private GameHub makeOpsHub(GameOpsCatalog ops) {
+        return new GameHub(mapper, clock::get, ZONE, profiles, wallet,
+            new GameSettlementService(matchMapper, session.getMapper(GameMatchPlayerMapper.class),
+                session.getMapper(GameProgressMapper.class),
+                session.getMapper(GameProfileMapper.class), wallet,
+                session.getMapper(GameShotMapper.class), ZONE),
+            Matchmaking.perCapacity(null, Map.of(2, 1L, 3, 1L, 4, 1L)),
+            cyclingCodes("111111", "222222", "333333"), Mulberry32.of(42), null, null,
+            null, false, ops);
+    }
+
+    /** 房间 TTL 版 Hub（2026-12-02 运营层 §5.1）：tick 第 5 步回收好友房。 */
+    private GameHub makeRoomTtlHub(GameHub.RoomTtl ttl) {
+        return new GameHub(mapper, clock::get, ZONE, profiles, wallet,
+            new GameSettlementService(matchMapper, session.getMapper(GameMatchPlayerMapper.class),
+                session.getMapper(GameProgressMapper.class),
+                session.getMapper(GameProfileMapper.class), wallet,
+                session.getMapper(GameShotMapper.class), ZONE),
+            Matchmaking.perCapacity(null, Map.of(2, 1L, 3, 1L, 4, 1L)),
+            cyclingCodes("111111", "222222", "333333"), Mulberry32.of(42), null, null,
+            null, false, null, ttl);
+    }
+
+    /** campaign 进度 mapper 版 opsMapper()：每调用开会话（结算写、解锁读都看最新行）。 */
+    private GameCampaignMapper campaignMapper() {
+        return (GameCampaignMapper) java.lang.reflect.Proxy.newProxyInstance(
+            GameCampaignMapper.class.getClassLoader(), new Class<?>[]{GameCampaignMapper.class},
+            (proxy, method, args) -> {
+                try (SqlSession s = factory.openSession(true)) {
+                    return method.invoke(s.getMapper(GameCampaignMapper.class), args);
+                }
+            });
+    }
+
+    /** 闯关版 Hub（2026-12-02 运营层 §5.5）：目录 + 进度服务 + 结算 campaign 腿。 */
+    private GameHub makeCampaignHub(GameOpsCatalog ops, GameCampaignService campaign) {
+        return makeCampaignHub(ops, campaign, Mulberry32.of(42));
+    }
+
+    private GameHub makeCampaignHub(GameOpsCatalog ops, GameCampaignService campaign,
+                                    java.util.function.DoubleSupplier rng) {
+        return new GameHub(mapper, clock::get, ZONE, profiles, wallet,
+            new GameSettlementService(matchMapper, session.getMapper(GameMatchPlayerMapper.class),
+                session.getMapper(GameProgressMapper.class),
+                session.getMapper(GameProfileMapper.class), wallet,
+                session.getMapper(GameShotMapper.class), campaignMapper(), ZONE),
+            Matchmaking.perCapacity(null, Map.of(2, 1L, 3, 1L, 4, 1L)),
+            cyclingCodes("111111", "222222", "333333"), rng, null, null,
+            null, false, ops, null, campaign);
+    }
+
+    /** 直改运营表（模拟 admin 写库；session 连接是 autocommit，改完 catalog.refresh 即见）。 */
+    private void sql(String stmt) throws Exception {
+        try (var st = session.getConnection().createStatement()) { st.executeUpdate(stmt); }
     }
 
     // ================================================================ 客户端夹具
@@ -657,6 +735,7 @@ class GameHubTest {
         String code = roomCodeOf("s1");
         JsonNode t = tableOf("s1");
         assertEquals("practice", t.path("kind").asText());
+        assertFalse(t.has("campaignSeq"), "非闯关桌不发 campaignSeq（wire v:1 additive 缺省）");
         assertTrue(t.path("hostId").isNull());
         int bots = 0;
         for (JsonNode s : t.path("seats")) if (s.path("bot").asBoolean()) bots++;
@@ -905,6 +984,237 @@ class GameHubTest {
         assertEquals(2, count("s1", "coins.now")); // fee + refund 各一条
     }
 
+    // ================================================================ 运营层场地门（2026-12-02 spec §5.2）
+
+    /**
+     * Review Focus #1：game_venue 行停用后 queue.join 回 VENUE_CLOSED、分文不扣不入队；
+     * 已在队里的玩家不受影响（gate 只拦新入队）。
+     */
+    @Test
+    void 停用场地拒新入队回VENUE_CLOSED分文不扣() {
+        GameOpsCatalog ops = new GameOpsCatalog(opsMapper(), 30_000);
+        hub = makeOpsHub(ops);
+        fund(10, 100);
+        connect("s1", 10, null);
+        // 先正常进（目录有行）：扣 50
+        send("s1", "queue.join", "{\"capacity\":2,\"preset\":\"standard\",\"ticket\":\"standard\"}");
+        assertEquals(50, balance(10));
+        send("s1", "queue.leave", "{}");
+        assertEquals(100, balance(10));
+        // admin 停用该场地 → refresh 后目录解析不到
+        try {
+            sql("UPDATE game_venue SET enabled=0 WHERE capacity=2 AND preset='standard' AND ticket='standard'");
+        } catch (Exception e) { throw new IllegalStateException(e); }
+        ops.refresh();
+        assertNull(ops.venue(2, "standard", "standard"));
+        send("s1", "queue.join", "{\"capacity\":2,\"preset\":\"standard\",\"ticket\":\"standard\"}");
+        assertError("s1", "VENUE_CLOSED");
+        assertEquals(100, balance(10));            // 分文不扣
+        assertNull(hub.peekRoomOf("10"));         // 也没进任何桌/队列
+        // 其余场地照常可进（改一行不影响全局）
+        send("s1", "queue.join", "{\"capacity\":2,\"preset\":\"standard\",\"ticket\":\"advanced\"}");
+        assertEquals(0, balance(10));
+    }
+
+    /**
+     * R4：扣费按目录行取价（目录 fee=50 与常量同值时行为不变），
+     * game_match 落 ticket_fee/ticket_reward 快照列。
+     */
+    @Test
+    void 目录价扣费并快照进对局行() throws Exception {
+        GameOpsCatalog ops = new GameOpsCatalog(opsMapper(), 30_000);
+        hub = makeOpsHub(ops);
+        fund(10, 100);
+        fund(20, 100);
+        connect("s1", 10, null);
+        connect("s2", 20, null);
+        send("s1", "queue.join", "{\"capacity\":2,\"preset\":\"standard\",\"ticket\":\"standard\"}");
+        send("s2", "queue.join", "{\"capacity\":2,\"preset\":\"standard\",\"ticket\":\"standard\"}");
+        assertEquals(50, balance(10));            // 目录 fee=50（与 Coins.TICKETS 同值，上线零变化）
+        send("s1", "game.place", "{\"planes\":[{\"row\":2,\"col\":2}]}");
+        send("s2", "game.place", "{\"planes\":[{\"row\":7,\"col\":7}]}");
+        String winnerSid = turnOf("s1").equals("10") ? "s1" : "s2";
+        long winId = winnerSid.equals("s1") ? 10 : 20;
+        finishDuel("s1", "s2");
+        assertEquals(50 + 80 + 5, balance(winId)); // 目录 reward=80 的付费时点快照
+        try (var st = session.getConnection().createStatement();
+             var rs = st.executeQuery(
+                 "SELECT ticket, ticket_fee, ticket_reward FROM game_match WHERE ticket='standard'")) {
+            assertTrue(rs.next(), "对局行必须带门票快照");
+            assertEquals(50, rs.getInt(2));
+            assertEquals(80, rs.getInt(3));
+            assertFalse(rs.next(), "只此一局门票局");
+        }
+    }
+
+    /**
+     * R4 核心：付费之后 admin 改目录价（50→80/80→120），退款与胜奖都按付费时点快照
+     * （退 +50 / 胜奖 +80），绝不回读活配置。
+     */
+    @Test
+    void 付费后改价退款与胜奖仍按快照() throws Exception {
+        GameOpsCatalog ops = new GameOpsCatalog(opsMapper(), 30_000);
+        hub = makeOpsHub(ops);
+        fund(10, 200);
+        fund(20, 200);
+        connect("s1", 10, null);
+        connect("s2", 20, null);
+        send("s1", "queue.join", "{\"capacity\":2,\"preset\":\"standard\",\"ticket\":\"standard\"}");
+        send("s2", "queue.join", "{\"capacity\":2,\"preset\":\"standard\",\"ticket\":\"standard\"}");
+        assertEquals(150, balance(10));            // 付的是目录当时的 50
+        // admin 改价 + 刷新生效（改的是目录，不是这两张已付的票）
+        try {
+            sql("UPDATE game_venue SET fee=80, reward=120 WHERE capacity=2 AND preset='standard' AND ticket='standard'");
+        } catch (Exception e) { throw new IllegalStateException(e); }
+        ops.refresh();
+        assertEquals(80, ops.venue(2, "standard", "standard").fee());
+        // 组内快照一致 ⇒ Booked 也带 50/80（同队列键 ⇒ 同 venue 行）
+        send("s1", "game.place", "{\"planes\":[{\"row\":2,\"col\":2}]}");
+        send("s2", "game.place", "{\"planes\":[{\"row\":7,\"col\":7}]}");
+        String winnerSid = turnOf("s1").equals("10") ? "s1" : "s2";
+        long winId = winnerSid.equals("s1") ? 10 : 20;
+        long loseId = winId == 10 ? 20 : 10;
+        finishDuel("s1", "s2");
+        // 胜奖 = 付费时点的 80，不是改后的 120
+        assertEquals(150 + 80 + 5, balance(winId));
+        assertEquals(155, balance(loseId));
+    }
+
+    /** R4 退款腿：排队中改价后退队，退的还是付过的数额。 */
+    @Test
+    void 排队中改价离队仍按已付额退() throws Exception {
+        GameOpsCatalog ops = new GameOpsCatalog(opsMapper(), 30_000);
+        hub = makeOpsHub(ops);
+        fund(10, 200);
+        connect("s1", 10, null);
+        send("s1", "queue.join", "{\"capacity\":2,\"preset\":\"standard\",\"ticket\":\"standard\"}");
+        assertEquals(150, balance(10));
+        try {
+            sql("UPDATE game_venue SET fee=80 WHERE capacity=2 AND preset='standard' AND ticket='standard'");
+        } catch (Exception e) { throw new IllegalStateException(e); }
+        ops.refresh();
+        send("s1", "queue.leave", "{}");
+        assertEquals(200, balance(10));            // 退 50，不是 80
+    }
+
+    /**
+     * §5.3 写路径闭环：admin 改 preset 参数（经 catalog refresh）后，下一局成桌的规则
+     * 取目录值（桌子快照 rules 可见）——预设不再只是展示目录。种子四行与打包常量同值，
+     * 所以"没改过"的旧测试行为不变；这里改 turn_seconds 证明改过的生效。
+     */
+    @Test
+    void 改preset参数后成桌规则取目录值() throws Exception {
+        GameOpsCatalog ops = new GameOpsCatalog(opsMapper(), 30_000);
+        hub = makeOpsHub(ops);
+        sql("UPDATE game_rule_preset SET turn_seconds=10, board_size=6 WHERE id='beginner'");
+        ops.refresh();
+        connect("s1", 10, null);
+        connect("s2", 20, null);
+        send("s1", "queue.join", "{\"capacity\":2,\"preset\":\"beginner\",\"ticket\":\"free\"}");
+        send("s2", "queue.join", "{\"capacity\":2,\"preset\":\"beginner\",\"ticket\":\"free\"}");
+        JsonNode rules = tableOf("s1").path("rules");
+        assertEquals(6, rules.path("boardSize").asInt());
+        assertEquals(10, rules.path("turnSeconds").asInt());
+    }
+
+    // ================================================================ 房间 TTL 与房间管理（运营层 §5.1/§5.4）
+
+    /**
+     * 回收判据②：等候态好友房、有在线成员但久无互动 → activeMs 到点关闭，
+     * 在座成员收 table.closed，桌从快照消失（"忘了退房"的真实泄漏腿）。
+     */
+    @Test
+    void 等候好友房久无互动被TTL回收成员收关闭() {
+        hub = makeRoomTtlHub(new GameHub.RoomTtl(3_600_000, 10_000));
+        connect("s1", 10, "小明");
+        connect("s2", 20, "小红");
+        createRoom("s1", 2, true);
+        send("s2", "room.join", "{\"roomCode\":\"" + roomCodeOf("s1") + "\"}");
+        assertEquals(1, hub.roomsSnapshot(clock.get()).size());
+        advance(9_999);                            // 未到点：不收
+        assertEquals(1, hub.roomsSnapshot(clock.get()).size());
+        advance(2);                                // 超 10s 无互动 → 收
+        assertEquals(0, hub.roomsSnapshot(clock.get()).size());
+        assertNotNull(last("s1", "table.closed"));
+        assertNotNull(last("s2", "table.closed"));
+        assertNull(hub.peekRoomOf("10"));
+    }
+
+    /**
+     * Review Focus #4：playing/placing 永不收——对局中的桌推过 4 小时仍在，
+     * 成员没收到 table.closed（TTL 只收等候态）。
+     */
+    @Test
+    void 对局进行中的桌永不被TTL收() {
+        hub = makeRoomTtlHub(new GameHub.RoomTtl(1, 1)); // 极端小参数：等候态一秒就收
+        connect("s1", 10, "小明");
+        connect("s2", 20, "小红");
+        createRoom("s1", 2, true);
+        send("s2", "room.join", "{\"roomCode\":\"" + roomCodeOf("s1") + "\"}");
+        ready("s1");
+        ready("s2");                               // 双双准备 → IN_GAME（摆放）
+        assertEquals("in_game", tableOf("s1").path("phase").asText());
+        advance(4 * 3_600_000L);                   // 4 小时一跳
+        assertEquals(1, hub.roomsSnapshot(clock.get()).size());
+        assertNull(last("s1", "table.closed"));
+    }
+
+    /**
+     * 回收判据①：等候态且无在线成员（都已断线）→ idleMs 到点关闭。
+     * 成员已离线收不到帧，但归属/快照必须清干净（sync 清理腿）。
+     */
+    @Test
+    void 全员断线的好友房按idleTtl关闭归属清空() {
+        hub = makeRoomTtlHub(new GameHub.RoomTtl(10_000, 3_600_000));
+        connect("s1", 10, "小明");
+        connect("s2", 20, "小红");
+        createRoom("s1", 2, true);
+        send("s2", "room.join", "{\"roomCode\":\"" + roomCodeOf("s1") + "\"}");
+        hub.onDisconnect("s1");
+        hub.onDisconnect("s2");                    // 在线成员归零
+        advance(9_999);
+        assertEquals(1, hub.roomsSnapshot(clock.get()).size());  // 未到点
+        advance(2);
+        assertEquals(0, hub.roomsSnapshot(clock.get()).size());
+        assertNull(hub.peekRoomOf("10"));
+        assertNull(hub.peekRoomOf("20"));
+    }
+
+    @Test
+    void admin强关对存在房true成员收关闭不存在false幂等() {
+        connect("s1", 10, "小明");
+        connect("s2", 20, "小红");
+        createRoom("s1", 2, true);
+        String code = roomCodeOf("s1");
+        send("s2", "room.join", "{\"roomCode\":\"" + code + "\"}");
+        assertFalse(hub.adminCloseRoom("999999", clock.get()));
+        assertTrue(hub.adminCloseRoom(code, clock.get()));
+        assertNotNull(last("s1", "table.closed"));
+        assertNotNull(last("s2", "table.closed"));
+        assertNull(hub.peekRoomOf("10"));
+        assertFalse(hub.adminCloseRoom(code, clock.get())); // 已关：幂等 false
+    }
+
+    @Test
+    void 房间快照带房主名册与空闲时长() {
+        connect("s1", 10, "小明");
+        connect("s2", 20, "小红");
+        connect("s3", 30, "小刚");
+        createRoom("s1", 2, true);
+        String a = roomCodeOf("s1");
+        send("s2", "room.join", "{\"roomCode\":\"" + a + "\"}");
+        createRoom("s3", 3, true);
+        List<GameHub.RoomBrief> rooms = hub.roomsSnapshot(clock.get());
+        assertEquals(2, rooms.size());
+        GameHub.RoomBrief first = rooms.stream().filter(r -> r.roomCode().equals(a)).findFirst().orElseThrow();
+        assertEquals("10", first.hostId());
+        assertEquals(List.of("10", "20"), first.memberIds());
+        assertEquals(0, first.idleMs());           // 刚有活动（join 即活动）
+        advance(5_000);
+        assertEquals(5_000, hub.roomsSnapshot(clock.get()).stream()
+            .filter(r -> r.roomCode().equals(a)).findFirst().orElseThrow().idleMs());
+    }
+
     // ================================================================ 计分与推送顺序（hub-p3）
 
     @Test
@@ -1128,6 +1438,148 @@ class GameHubTest {
         connect("s1", 10, null);
         send("s1", "coin.adReward", "{}");
         assertEquals(30, balance(10));  // 不带 challenge 也发（老口径）
+    }
+
+    // ================================================================ 闯关（运营层 §5.5）
+
+    @Test
+    void campaign未装配时campaign命令回UNSUPPORTED() {
+        connect("s1", 10, null);
+        send("s1", "campaign.state", "{}");
+        assertError("s1", "UNSUPPORTED");
+        send("s1", "campaign.start", "{\"seq\":1}");
+        assertError("s1", "UNSUPPORTED");
+    }
+
+    @Test
+    void 闯关开第一关建practice桌带campaignSeq规则取关卡quad补一电脑() {
+        GameOpsCatalog ops = new GameOpsCatalog(opsMapper(), 30_000);
+        hub = makeCampaignHub(ops, new GameCampaignService(campaignMapper(), ops));
+        connect("s1", 10, null);
+        send("s1", "campaign.start", "{\"seq\":1}");
+        JsonNode cs = last("s1", "campaign.state");
+        assertNotNull(cs, "campaign.start 成功必须回一帧 campaign.state");
+        assertEquals(1, cs.path("data").path("next").asInt());
+        assertEquals(20, cs.path("data").path("levels").size());
+        JsonNode t = tableOf("s1");
+        assertEquals("practice", t.path("kind").asText());
+        assertEquals(2, t.path("capacity").asInt());
+        assertEquals(1, t.path("campaignSeq").asInt());
+        assertEquals(8, t.path("rules").path("boardSize").asInt());
+        assertEquals(1, t.path("rules").path("planeCount").asInt());
+        assertEquals(30, t.path("rules").path("turnSeconds").asInt());
+        assertTrue(t.path("rules").path("hintAllowed").asBoolean());
+        int bots = 0;
+        for (JsonNode s : t.path("seats")) if (s.path("bot").asBoolean()) bots++;
+        assertEquals(1, bots, "第 1 关（easy）补一个电脑座位");
+        assertEquals(1, hub.peekTable(roomCodeOf("s1")).campaignSeq().intValue());
+    }
+
+    @Test
+    void 闯关严格解锁未通关开二三关被拒目录外关被拒() {
+        GameOpsCatalog ops = new GameOpsCatalog(opsMapper(), 30_000);
+        hub = makeCampaignHub(ops, new GameCampaignService(campaignMapper(), ops));
+        connect("s1", 10, null);
+        send("s1", "campaign.start", "{\"seq\":2}");
+        assertError("s1", "CAMPAIGN_LOCKED");
+        send("s1", "campaign.start", "{\"seq\":3}");
+        assertError("s1", "CAMPAIGN_LOCKED");
+        send("s1", "campaign.start", "{\"seq\":21}");
+        assertError("s1", "CAMPAIGN_NOT_FOUND");
+        // 进度写第 1 关后第 2 关可进；campaign.state 给 won/bestMoves/next
+        campaignMapper().upsertWin(10, 1, 12);
+        send("s1", "campaign.start", "{\"seq\":2}");
+        JsonNode cs = last("s1", "campaign.state");
+        assertEquals(2, cs.path("data").path("next").asInt());
+        JsonNode lv1 = cs.path("data").path("levels").get(0);
+        assertTrue(lv1.path("won").asBoolean());
+        assertEquals(12, lv1.path("bestMoves").asInt());
+        assertEquals("practice", tableOf("s1").path("kind").asText());
+        assertEquals(2, tableOf("s1").path("campaignSeq").asInt());
+        // 已赢的第 1 关不是下一关：重打按严格解锁被拒（奖励 uk 兜底之外，玩法上也不给重进）
+        send("s1", "room.leave", "{}");
+        send("s1", "campaign.start", "{\"seq\":1}");
+        assertError("s1", "CAMPAIGN_LOCKED");
+    }
+
+    @Test
+    void 闯关局落账走campaign桶不吃完成币不动段位() throws Exception {
+        GameOpsCatalog ops = new GameOpsCatalog(opsMapper(), 30_000);
+        hub = makeCampaignHub(ops, new GameCampaignService(campaignMapper(), ops));
+        connect("s1", 10, null);
+        send("s1", "campaign.start", "{\"seq\":1}");
+        send("s1", "game.place", "{\"planes\":[{\"row\":1,\"col\":1}]}");
+        // 掉线过宽限期判负：结算腿照走（R5 记账在此钉死），胜负为负 → 不发闯关奖励、不落进度。
+        hub.onDisconnect("s1");
+        advance(com.timeline.game.engine.Engine.DISCONNECT_GRACE_MS + 1_000);
+        // R5 口径：game_match mode='campaign' preset='campaign' ticket='free' capacity=2 human_count=1
+        try (var st = session.getConnection().createStatement();
+             var rs = st.executeQuery("SELECT mode, preset, ticket, capacity, human_count "
+                 + "FROM game_match")) {
+            assertTrue(rs.next(), "campaign 局必须落 game_match 行");
+            assertEquals("campaign", rs.getString(1));
+            assertEquals("campaign", rs.getString(2));
+            assertEquals("free", rs.getString(3));
+            assertEquals(2, rs.getInt(4));
+            assertEquals(1, rs.getInt(5));
+            assertFalse(rs.next(), "该测试只开一桌");
+        }
+        // 不吃 GAME_GRANT（闯关局的币腿只有通关奖励；负局一分钱不发）
+        assertEquals(0, balance(10), "campaign 负局既无完成币也无闯关奖励");
+        for (var e : profiles.coinsLedger(10).entries()) {
+            assertFalse(e.entryKey().startsWith("game:"), "campaign 局禁写 game: 完成币账目");
+        }
+        // 段位冻结（withBots 现有冻结覆盖）+ 负局不落进度行
+        var p = profiles.profile(10, null, clock.get());
+        assertEquals(0, p.rank().wins());
+        assertEquals(0, p.rank().losses());
+        assertTrue(campaignMapper().progress(10).isEmpty());
+    }
+
+    @Test
+    void 闯关赢一局发关卡奖励写进度并解锁下一关() {
+        GameOpsCatalog ops = new GameOpsCatalog(opsMapper(), 30_000);
+        // rng 恒 0：先手骰 <0.5 归人类（座位 0），电脑 autoPlace 的洗牌 j 恒取 0 ⇒ 摆放恒确定
+        // （Placement.autoPlace(8,1,()->0.0) 与桌内电脑同式——随机流位置无关，靠的是常函数）。
+        hub = makeCampaignHub(ops, new GameCampaignService(campaignMapper(), ops), () -> 0.0);
+        connect("s1", 10, null);
+        send("s1", "campaign.start", "{\"seq\":1}");
+        assertNull(lastErrorCode("s1"), "第 1 关必须直接可进");
+        send("s1", "game.place", "{\"planes\":[{\"row\":1,\"col\":1}]}");
+        // 电脑的摆放计划建立在第一次 tick，actAt = 首 tick + 1200（rng=0）：两步推过它。
+        advance(1_300);
+        advance(1_300);
+        assertEquals("10", turnOf("s1"));
+        com.timeline.game.domain.Rules.Cell botHead =
+            com.timeline.game.domain.Placement.autoPlace(8, 1, () -> 0.0).get(0);
+        send("s1", "game.fire",
+            "{\"row\":" + botHead.row() + ",\"col\":" + botHead.col() + "}");
+        // 结算腿（§5.5）：只有关卡奖励 +30（种子 seq1），不吃完成币、段位冻结、命中照进。
+        assertEquals(30, balance(10));
+        JsonNode cn = last("s1", "coins.now");
+        assertNotNull(cn);
+        assertEquals(30, cn.path("data").path("delta").asInt());
+        assertEquals("campaign", cn.path("data").path("reason").asText());
+        assertEquals(0, count("s1", "rank.changed"));
+        var p = profiles.profile(10, null, clock.get());
+        assertEquals(1, p.rank().totalHits());
+        assertEquals(0, p.rank().wins());
+        // 进度：won=1、bestMoves=1（本局唯一一发）；campaign.state 查询给 next=2。
+        var prog = campaignMapper().progress(10);
+        assertEquals(1, prog.size());
+        assertEquals(1, prog.get(0).levelSeq());
+        assertEquals(1, prog.get(0).bestMoves());
+        send("s1", "campaign.state", "{}");
+        JsonNode cs = last("s1", "campaign.state");
+        assertEquals(2, cs.path("data").path("next").asInt());
+        assertTrue(cs.path("data").path("levels").get(0).path("won").asBoolean());
+        assertEquals(1, cs.path("data").path("levels").get(0).path("bestMoves").asInt());
+        // 桌随结算关闭后：已赢的第 1 关重打被拒（严格解锁）；第 2 关可进（仍 ch1：8/1/30）。
+        send("s1", "campaign.start", "{\"seq\":1}");
+        assertError("s1", "CAMPAIGN_LOCKED");
+        send("s1", "campaign.start", "{\"seq\":2}");
+        assertEquals(2, tableOf("s1").path("campaignSeq").asInt());
+        assertEquals(8, tableOf("s1").path("rules").path("boardSize").asInt());
     }
 
     // ================================================================ 跨季钩子

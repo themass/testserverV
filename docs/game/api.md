@@ -12,6 +12,9 @@
 | `POST /api/game/v1/coins/ad-reward` | 看广告领奖 | body `{adRef, challenge?}`；幂等键 `ad:<day_key>:<序号>`，日上限 5；`game.ad.requireCallback=true`（线上默认）时 **challenge 必填**且与 WS `coin.adReward` 同一道门（一次性 + 时序/频控，见 protocol.md「广告两套信任模型」）——HTTP 不是旁路 |
 | `GET /api/game/v1/rank/list` | 段位排行榜（前 100） | `game_progress` 按 (tier, stars, wins) 反扫 |
 | `GET /api/game/v1/matches/recent` | 最近对局（ProfileView.recent 的来源） | `game_match_player` ⋈ `game_match` |
+| `GET /api/game/v1/coins/checkin` | 打卡状态（streak/今日可否/明日奖励） | 运营层 §5.1；未装配回 UNSUPPORTED |
+| `POST /api/game/v1/coins/checkin` | 打卡（7 天连击 20/30/40/50/70/90/120，断日回 1） | 幂等键 `checkin:<uid>:<day_key>` 日一次；重复打 granted=0；发币**入**日净增封顶 |
+| `GET /api/game/v1/venues` | 场地目录（启用中的 capacity/preset/ticket + label/fee/reward，按 sort_order） | 运营层 §5.3；客户端渲染专区，拿不到（旧 jar）回退打包常量 |
 | `GET /api/game/v1/health` | 自检（Redis/MySQL 连通、game.enabled） | 无鉴权，只回布尔 |
 | `POST /api/game/v1/wxlogin` | 微信小程序登录（2026-12-01 三端开工） | body `{code}`（wx.login 换的 code，5min 一次性）；已绑 → 按 `game_wechat_bind` 取 user，未绑 → 建最小 `wx_*` 账号并绑定；响应 data `{token, name}` 明文（同 login 系，不走 AES）；code2session 见 `WxMiniClient`（appsecret 未配时 `mock:` 前缀走本地 mock 网关） |
 | `POST /api/game/v1/wxbind` | 已登录账号绑微信 | 需 `Vpn-Token`；body `{code}`；openid 已绑他人 → ERRNO_PARAM「该微信已绑定其他账号」（绝不转移旧绑定/旧会话）；同账号重复绑幂等 errno 0 |

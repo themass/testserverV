@@ -58,3 +58,26 @@ SELECT COUNT(*) AS stale_progress_rows
   FROM game_progress g
  CROSS JOIN (SELECT MAX(season_no) AS cur FROM game_season WHERE status = 'ACTIVE') s
  WHERE g.season_no <> s.cur;
+
+-- (f) 闯关桶口径（R5，V005）：mode='campaign' 的局必须是 preset='campaign'、免费票、
+--     2 座 1 人。Hub 写歪（漏了 campaign 分支/参数不对）在这里现形；应返回 0 行。
+SELECT match_id, mode, preset, ticket, capacity, human_count
+  FROM game_match
+ WHERE mode = 'campaign'
+   AND (preset <> 'campaign' OR ticket <> 'free' OR capacity <> 2 OR human_count <> 1);
+
+-- (g) 闯关发币对账（按用户）：campaign:{uid}:{seq} 流水条数 != 进度表 won=1 行数。
+--     发币与进度同事务、双幂等（ledger uk + LEAST），长期不等 = 半途账；应返回 0 行。
+--     seq 封闭 1..20，发币天然有界（20 笔/人上限），不是可刷产出。
+SELECT w.user_id,
+       COALESCE(c.n_campaign, 0) AS campaign_grants,
+       COALESCE(p.n_won, 0)      AS won_levels
+  FROM game_wallet w
+  LEFT JOIN (SELECT user_id, COUNT(*) AS n_campaign
+               FROM game_coin_ledger WHERE entry_key LIKE 'campaign:%' GROUP BY user_id) c
+    ON c.user_id = w.user_id
+  LEFT JOIN (SELECT user_id, COUNT(*) AS n_won
+               FROM game_campaign_progress WHERE won = 1 GROUP BY user_id) p
+    ON p.user_id = w.user_id
+ GROUP BY w.user_id, c.n_campaign, p.n_won
+HAVING campaign_grants <> won_levels;

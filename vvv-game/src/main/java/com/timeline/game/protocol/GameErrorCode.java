@@ -15,6 +15,12 @@ public enum GameErrorCode {
     BAD_MOVE, OUT_OF_RANGE, REPEAT_SHOT, INVALID_PLACEMENT,
     // 经济（NOT_ENOUGH_COINS→BALANCE_LOW；DAILY_TICKET_LIMIT/AD_LIMIT→QUOTA_EXCEEDED，Java 化收敛）
     TICKET_DENIED, BALANCE_LOW, QUOTA_EXCEEDED, NOT_IN_QUEUE,
+    // 运营层（2026-12-02 spec §5.2）：game_venue 无行或停用 → queue.join 拒
+    VENUE_CLOSED,
+    // 管理面（2026-12-02 spec §5.4）：token 未配置整族关闭 / 引用行不存在
+    ADMIN_DISABLED, VENUE_NOT_FOUND, PRESET_NOT_FOUND,
+    // 闯关（2026-12-02 spec §5.5，R5）：未到解锁序 / seq 不在封闭目录
+    CAMPAIGN_LOCKED, CAMPAIGN_NOT_FOUND,
     // 广告核销（2026-12-01 三端开工，spec §5.4）
     AD_CHALLENGE_INVALID, AD_TOO_FAST,
     // 运维

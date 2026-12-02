@@ -29,17 +29,20 @@ public final class GameProfileService {
     private final GameCoinLedgerMapper ledger;
     private final GameMatchMapper matches;
     private final GameSeasonService seasons;   // 可空：没装赛季服务就退化为"不懒翻页"（测试常用）
+    private final GameWalletService walletService; // 可空：没装则登录礼腿静默跳过（测试常用）
     private final ZoneId zone;
 
     public GameProfileService(GameProfileMapper profiles, GameProgressMapper progress,
                               GameWalletMapper wallet, GameCoinLedgerMapper ledger,
-                              GameMatchMapper matches, GameSeasonService seasons, ZoneId zone) {
+                              GameMatchMapper matches, GameSeasonService seasons,
+                              GameWalletService walletService, ZoneId zone) {
         this.profiles = profiles;
         this.progress = progress;
         this.wallet = wallet;
         this.ledger = ledger;
         this.matches = matches;
         this.seasons = seasons;
+        this.walletService = walletService;
         this.zone = zone;
     }
 
@@ -65,6 +68,10 @@ public final class GameProfileService {
             seasons.crossUser(userId, GameSeasonService.seasonOf(nowMs), nowMs);
             p = progress.progress(userId);
         }
+        // 登录礼（运营层 spec §5.1/§7.3）：当日首次被 profile 触达即发 +50，
+        // entry_key login:{uid}:{day} 幂等——HTTP/WS/连接即推各路径重复触达只发一次。
+        // 放在钱包读之前：本日的发币结果直接进 WalletView，玩家看到余额即时变化。
+        if (walletService != null) loginGrant(userId, nowMs);
         var w = wallet.wallet(userId);
         return new ProfileView(row.userId(), row.nickname(),
             p == null ? null : new RankView(p.tier(), p.stars(), p.lossStreak(), p.wins(), p.losses(),
@@ -77,6 +84,17 @@ public final class GameProfileService {
     public record RankView(int tier, int stars, int lossStreak, int wins, int losses,
                            int totalHits, int bestTier, int bestStars, int streak, int scoringGames) {}
     public record WalletView(int balance) {}
+
+    /**
+     * 登录赠币（每日一次 +50）：走 GameWalletService.grant 的幂等腿——
+     * entry_key login:{uid}:{day} 撞 uk 即 applied=0，多路径（HTTP/WS/连接即推）触达只发一笔。
+     * 仅当钱包行已存在时发（profile() 先建档后调用；这里对缺行不动作，避免在只读路径建档）。
+     */
+    public void loginGrant(long userId, long nowMs) {
+        if (walletService == null || wallet.wallet(userId) == null) return;
+        walletService.grant(userId, new Coins.CoinOp(Coins.CoinReason.LOGIN,
+            "login:" + userId + ":" + Coins.dayKey(nowMs, zone), "login", nowMs, Coins.LOGIN_GRANT), zone);
+    }
 
     /** 改昵称：清洗 → 屏蔽词 → 落库。非法回 BAD_SHAPE / BAD_MOVE（被词表挡）。 */
     public GameErrorCode setNickname(long userId, Object rawNickname) {

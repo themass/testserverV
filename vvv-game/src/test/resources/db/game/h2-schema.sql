@@ -10,6 +10,12 @@
 -- 生产库永远执行真正的 V001，这里只是让 mapper 的 SQL 能在 CI 里跑起来。
 -- ============================================================================
 
+DROP TABLE IF EXISTS game_campaign_progress;
+DROP TABLE IF EXISTS game_campaign_level;
+DROP TABLE IF EXISTS game_admin_log;
+DROP TABLE IF EXISTS game_checkin;
+DROP TABLE IF EXISTS game_venue;
+DROP TABLE IF EXISTS game_rule_preset;
 DROP TABLE IF EXISTS game_shot;
 DROP TABLE IF EXISTS game_coin_ledger;
 DROP TABLE IF EXISTS game_match_player;
@@ -94,6 +100,9 @@ CREATE TABLE game_match (
   finished TINYINT NOT NULL DEFAULT 0,
   close_reason VARCHAR(16) DEFAULT NULL,
   human_count TINYINT NOT NULL DEFAULT 0,
+  -- V004 用 ALTER 加列；镜像直接在 CREATE 里带列（DROP/CREATE 重建等价）
+  ticket_fee INT NOT NULL DEFAULT 0,
+  ticket_reward INT NOT NULL DEFAULT 0,
   KEY ix_game_match_season (season_no, started_at_ms)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
@@ -140,3 +149,133 @@ CREATE TABLE game_shot (
   UNIQUE KEY uk_game_shot_seq (match_id, seq),
   KEY ix_game_shot_user (by_user, match_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- V004 运营表 + 种子（测试钉种子数值：GameOpsCatalogTest）。列与 db/game/V004__operations.sql 逐字对齐。
+CREATE TABLE game_rule_preset (
+  id VARCHAR(12) NOT NULL PRIMARY KEY,
+  label VARCHAR(32) NOT NULL,
+  board_size SMALLINT NOT NULL,
+  plane_count SMALLINT NOT NULL,
+  turn_seconds SMALLINT NOT NULL,
+  hint_allowed TINYINT NOT NULL DEFAULT 0,
+  enabled TINYINT NOT NULL DEFAULT 1,
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE game_venue (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY,
+  capacity TINYINT NOT NULL,
+  preset VARCHAR(12) NOT NULL,
+  ticket VARCHAR(12) NOT NULL,
+  label VARCHAR(32) NOT NULL,
+  fee INT NOT NULL DEFAULT 0,
+  reward INT NOT NULL DEFAULT 0,
+  enabled TINYINT NOT NULL DEFAULT 1,
+  sort_order INT NOT NULL DEFAULT 0,
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  UNIQUE KEY uk_game_venue (capacity, preset, ticket)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE game_checkin (
+  user_id BIGINT NOT NULL,
+  day_key VARCHAR(10) NOT NULL,
+  streak INT NOT NULL,
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (user_id, day_key)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE game_admin_log (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY,
+  who VARCHAR(64) NOT NULL,
+  action VARCHAR(32) NOT NULL,
+  payload VARCHAR(512) DEFAULT NULL,
+  at_ms BIGINT NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+INSERT INTO game_rule_preset (id, label, board_size, plane_count, turn_seconds, hint_allowed) VALUES
+  ('beginner',  '新手',  8, 1, 30, 1),
+  ('standard',  '标准', 10, 1, 20, 1),
+  ('advanced',  '进阶', 12, 2, 20, 0),
+  ('expert',    '专家', 14, 3, 15, 0);
+
+INSERT INTO game_venue (capacity, preset, ticket, label, fee, reward, sort_order) VALUES
+  (2, 'beginner',  'free',     '免费',   0,   0,  0),
+  (2, 'beginner',  'standard', '标准',  50,  80,  1),
+  (2, 'beginner',  'advanced', '高级', 100, 160,  2),
+  (2, 'standard',  'free',     '免费',   0,   0,  3),
+  (2, 'standard',  'standard', '标准',  50,  80,  4),
+  (2, 'standard',  'advanced', '高级', 100, 160,  5),
+  (2, 'advanced',  'free',     '免费',   0,   0,  6),
+  (2, 'advanced',  'standard', '标准',  50,  80,  7),
+  (2, 'advanced',  'advanced', '高级', 100, 160,  8),
+  (2, 'expert',    'free',     '免费',   0,   0,  9),
+  (2, 'expert',    'standard', '标准',  50,  80, 10),
+  (2, 'expert',    'advanced', '高级', 100, 160, 11),
+  (3, 'beginner',  'free',     '免费',   0,   0, 12),
+  (3, 'beginner',  'standard', '标准',  50,  80, 13),
+  (3, 'beginner',  'advanced', '高级', 100, 160, 14),
+  (3, 'standard',  'free',     '免费',   0,   0, 15),
+  (3, 'standard',  'standard', '标准',  50,  80, 16),
+  (3, 'standard',  'advanced', '高级', 100, 160, 17),
+  (3, 'advanced',  'free',     '免费',   0,   0, 18),
+  (3, 'advanced',  'standard', '标准',  50,  80, 19),
+  (3, 'advanced',  'advanced', '高级', 100, 160, 20),
+  (3, 'expert',    'free',     '免费',   0,   0, 21),
+  (3, 'expert',    'standard', '标准',  50,  80, 22),
+  (3, 'expert',    'advanced', '高级', 100, 160, 23),
+  (4, 'beginner',  'free',     '免费',   0,   0, 24),
+  (4, 'beginner',  'standard', '标准',  50,  80, 25),
+  (4, 'beginner',  'advanced', '高级', 100, 160, 26),
+  (4, 'standard',  'free',     '免费',   0,   0, 27),
+  (4, 'standard',  'standard', '标准',  50,  80, 28),
+  (4, 'standard',  'advanced', '高级', 100, 160, 29),
+  (4, 'advanced',  'free',     '免费',   0,   0, 30),
+  (4, 'advanced',  'standard', '标准',  50,  80, 31),
+  (4, 'advanced',  'advanced', '高级', 100, 160, 32),
+  (4, 'expert',    'free',     '免费',   0,   0, 33),
+  (4, 'expert',    'standard', '标准',  50,  80, 34),
+  (4, 'expert',    'advanced', '高级', 100, 160, 35);
+
+-- ---- V005 闯关（与 db/game/V005__campaign.sql 等价） ----
+CREATE TABLE game_campaign_level (
+  seq INT NOT NULL PRIMARY KEY,
+  chapter INT NOT NULL,
+  label VARCHAR(32) NOT NULL,
+  board_size SMALLINT NOT NULL,
+  plane_count SMALLINT NOT NULL,
+  turn_seconds SMALLINT NOT NULL,
+  hint_allowed TINYINT NOT NULL DEFAULT 0,
+  bot_tier VARCHAR(8) NOT NULL,
+  reward_coins INT NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE game_campaign_progress (
+  user_id BIGINT NOT NULL,
+  level_seq INT NOT NULL,
+  won TINYINT NOT NULL DEFAULT 0,
+  best_moves INT DEFAULT NULL,
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (user_id, level_seq)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+INSERT INTO game_campaign_level (seq, chapter, label, board_size, plane_count, turn_seconds, hint_allowed, bot_tier, reward_coins) VALUES
+  ( 1, 1, '第 1 关',  8, 1, 30, 1, 'easy',   30),
+  ( 2, 1, '第 2 关',  8, 1, 30, 1, 'easy',   40),
+  ( 3, 1, '第 3 关',  8, 1, 30, 1, 'easy',   50),
+  ( 4, 1, '第 4 关',  8, 1, 30, 1, 'easy',   60),
+  ( 5, 1, '第 5 关',  8, 1, 30, 1, 'easy',   70),
+  ( 6, 2, '第 6 关', 10, 1, 20, 1, 'normal',  80),
+  ( 7, 2, '第 7 关', 10, 1, 20, 1, 'normal',  90),
+  ( 8, 2, '第 8 关', 10, 1, 20, 1, 'normal', 100),
+  ( 9, 2, '第 9 关', 10, 1, 20, 1, 'normal', 110),
+  (10, 2, '第 10 关', 10, 1, 20, 1, 'normal', 120),
+  (11, 3, '第 11 关', 12, 2, 20, 0, 'normal', 130),
+  (12, 3, '第 12 关', 12, 2, 20, 0, 'normal', 140),
+  (13, 3, '第 13 关', 12, 2, 20, 0, 'hard',   150),
+  (14, 3, '第 14 关', 12, 2, 20, 0, 'hard',   160),
+  (15, 3, '第 15 关', 12, 2, 20, 0, 'hard',   170),
+  (16, 4, '第 16 关', 14, 3, 15, 0, 'hard',   180),
+  (17, 4, '第 17 关', 14, 3, 15, 0, 'hard',   190),
+  (18, 4, '第 18 关', 14, 3, 15, 0, 'hard',   200),
+  (19, 4, '第 19 关', 14, 3, 15, 0, 'hard',   210),
+  (20, 4, '第 20 关', 14, 3, 15, 0, 'hard',   220);
