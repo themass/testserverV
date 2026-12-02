@@ -5,6 +5,7 @@ import com.timeline.game.api.GameCommandSink;
 import com.timeline.game.api.GameHandshakeInterceptor;
 import com.timeline.game.api.GameWebSocketHandler;
 import com.timeline.game.persistence.GameCoinLedgerMapper;
+import com.timeline.game.persistence.GameCheckinMapper;
 import com.timeline.game.persistence.GameMatchMapper;
 import com.timeline.game.persistence.GameMatchPlayerMapper;
 import com.timeline.game.persistence.GameProfileMapper;
@@ -13,6 +14,7 @@ import com.timeline.game.persistence.GameSeasonMapper;
 import com.timeline.game.persistence.GameShotMapper;
 import com.timeline.game.persistence.GameWalletMapper;
 import com.timeline.game.service.GameAdService;
+import com.timeline.game.service.GameCheckinService;
 import com.timeline.game.service.GameHub;
 import com.timeline.game.service.GameProfileService;
 import com.timeline.game.service.GameSeasonService;
@@ -137,6 +139,13 @@ public class GameAutoConfiguration {
         return bean;
     }
 
+    @Bean
+    public MapperFactoryBean<GameCheckinMapper> gameCheckinMapper(SqlSessionFactory factory) {
+        MapperFactoryBean<GameCheckinMapper> bean = new MapperFactoryBean<>(GameCheckinMapper.class);
+        bean.setSqlSessionFactory(factory);
+        return bean;
+    }
+
     // ---------------------------------------------------------------- 公共时钟
 
     /**
@@ -159,6 +168,12 @@ public class GameAutoConfiguration {
     @Bean
     public GameWalletService gameWalletService(GameWalletMapper wallet, GameCoinLedgerMapper ledger) {
         return new GameWalletService(wallet, ledger);
+    }
+
+    @Bean
+    public GameCheckinService gameCheckinService(GameCheckinMapper checkins,
+                                                 GameWalletService wallet, ZoneId zone) {
+        return new GameCheckinService(checkins, wallet, zone);
     }
 
     @Bean
@@ -191,9 +206,10 @@ public class GameAutoConfiguration {
     public GameApiController gameApiController(GameTokenResolver tokens, GameProfileService profiles,
                                                ZoneId zone, Clock clock,
                                                GameAdService adService,
-                                               @Value("${game.ad.requireCallback:false}") boolean adRequireCallback) {
+                                               @Value("${game.ad.requireCallback:false}") boolean adRequireCallback,
+                                               GameCheckinService checkinService) {
         // HTTP 广告腿与 WS coin.adReward 共用 challenge 门与同一个 dev 开关（spec §5.4）。
-        return new GameApiController(tokens, profiles, zone, clock, adService, adRequireCallback);
+        return new GameApiController(tokens, profiles, zone, clock, adService, adRequireCallback, checkinService);
     }
 
     // ---------------------------------------------------------------- 业务路由器

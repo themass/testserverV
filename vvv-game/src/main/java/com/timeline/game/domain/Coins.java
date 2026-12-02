@@ -37,7 +37,8 @@ public final class Coins {
     /** 入账原因；label 与 TS COIN_REASON_LABELS 对齐，展示用。 */
     public enum CoinReason {
         LOGIN("每日登录"), GAME("完成对局"), TICKET_FEE("门票"), TICKET_WIN("门票胜利"),
-        TICKET_REFUND("门票退款"), AD("广告奖励"), SEASON_GRANT("赛季奖励");
+        TICKET_REFUND("门票退款"), AD("广告奖励"), SEASON_GRANT("赛季奖励"),
+        CHECKIN("每日打卡");   // 运营层 spec §5.1：入净增封顶（非豁免），ledger reason 列 'checkin'
 
         public final String label;
 

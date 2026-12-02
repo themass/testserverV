@@ -2,6 +2,7 @@ package com.timeline.game.api;
 
 import com.timeline.game.config.GameTokenResolver;
 import com.timeline.game.service.GameAdService;
+import com.timeline.game.service.GameCheckinService;
 import com.timeline.game.service.GameProfileService;
 import com.timeline.game.protocol.GameErrorCode;
 
@@ -36,21 +37,30 @@ public class GameApiController {
     private final Clock clock;
     private final GameAdService ad;                 // 可空：广告腿没装配时广告入口一律关
     private final boolean adRequireCallback;
+    private final GameCheckinService checkin;       // 可空：打卡腿没装配时入口回 UNSUPPORTED
 
     public GameApiController(GameTokenResolver tokens, GameProfileService profiles,
                              ZoneId zone, Clock clock) {
-        this(tokens, profiles, zone, clock, null, false);
+        this(tokens, profiles, zone, clock, null, false, null);
     }
 
     public GameApiController(GameTokenResolver tokens, GameProfileService profiles,
                              ZoneId zone, Clock clock,
                              GameAdService ad, boolean adRequireCallback) {
+        this(tokens, profiles, zone, clock, ad, adRequireCallback, null);
+    }
+
+    public GameApiController(GameTokenResolver tokens, GameProfileService profiles,
+                             ZoneId zone, Clock clock,
+                             GameAdService ad, boolean adRequireCallback,
+                             GameCheckinService checkin) {
         this.tokens = tokens;
         this.profiles = profiles;
         this.zone = zone;
         this.clock = clock;
         this.ad = ad;
         this.adRequireCallback = adRequireCallback;
+        this.checkin = checkin;
     }
 
     private long nowMs() { return clock.millis(); }
@@ -115,6 +125,25 @@ public class GameApiController {
         if (!rd.ok()) return GameErrorCode.AD_CHALLENGE_INVALID;
         if (!ad.weakIntervalOk(userId, rd.atMs(), nowMs)) return GameErrorCode.AD_TOO_FAST;
         return null;
+    }
+
+    @GetMapping("/coins/checkin")
+    public GameResponse<GameCheckinService.CheckinView> checkinState(HttpServletRequest http) {
+        var user = authed(http);
+        if (user == null) return unauthorized();
+        if (checkin == null) return GameResponse.fail(GameErrorCode.UNSUPPORTED, null);
+        return GameResponse.ok(checkin.state(user.userId(), nowMs()));
+    }
+
+    @PostMapping("/coins/checkin")
+    public GameResponse<Map<String, Object>> checkinNow(HttpServletRequest http) {
+        var user = authed(http);
+        if (user == null) return unauthorized();
+        if (checkin == null) return GameResponse.fail(GameErrorCode.UNSUPPORTED, null);
+        var r = checkin.checkin(user.userId(), nowMs());
+        if (r.error() != null) return GameResponse.fail(r.error(), null);
+        return GameResponse.ok(Map.of("granted", r.granted(), "balance", r.balance(),
+            "streak", r.view().streak(), "nextReward", r.view().nextReward()));
     }
 
     @GetMapping("/rank/list")
