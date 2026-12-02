@@ -15,12 +15,13 @@ import static com.timeline.student.persistence.StudentSql.*;
  */
 public interface StudentContentMapper {
 
-    /** Newest published script of a work that has a compiled bundle. */
+    /** Highest-versioned published script of a work that has a compiled bundle.
+     *  script_version is the product fact; compiled_at only breaks ties (publish provenance, not recency). */
     @Select("SELECT sc.id, sc.script_version, sc.schema_version, sc.work_id, sc.text_version_id, sc.bundle_hash, "
         + "sc.coverage_notice FROM poetry_script sc WHERE " + PUBLIC_SCRIPT + " AND sc.work_id=#{workId} "
         + "AND EXISTS (SELECT 1 FROM poetry_text_version v JOIN poetry_source s ON s.id=v.source_id "
         + "WHERE v.id=sc.text_version_id AND v.work_id=sc.work_id AND " + PUBLIC_VERSION + ") "
-        + "ORDER BY sc.compiled_at DESC, sc.script_version DESC LIMIT 1")
+        + "ORDER BY INET_ATON(sc.script_version) DESC, sc.compiled_at DESC LIMIT 1")
     LessonEntry latestLesson(@Param("workId") String workId);
 
     /** Work ids that have at least one servable lesson; used to mark timeline cards and the home page. */

@@ -17,6 +17,7 @@ import com.timeline.student.persistence.StudentContentMapper;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import static com.timeline.student.domain.StudentVocabulary.BUNDLE_HASH;
 import static com.timeline.student.domain.StudentVocabulary.ID;
 
@@ -92,12 +93,23 @@ public class ContentService {
     public Pack pack(String workId) {
         checkId(workId);
         var detail = catalog.work(workId);          // published work, or NotFound
-        List<String> warnings = new ArrayList<>();
 
+        // Every content-base read is a network round-trip. Serialized, a pack costs ~17 of them (measured 5s on a
+        // remote DB); the independent ones fan out instead. The pool is bounded and smaller than max-active (20),
+        // so opening lessons cannot starve the connection pool, and every sub-read keeps its own
+        // "unreadable -> empty + warning" semantics (safe() runs inside the worker).
+        List<String> warnings = java.util.Collections.synchronizedList(new ArrayList<>());
+        CompletableFuture<LessonEntry> lessonF = supply(() -> mapper.latestLesson(workId));
+        CompletableFuture<List<TextVersion>> versionsF = supply(() -> catalog.versions(workId, PAGE, 0).items());
+        CompletableFuture<List<Author>> authorsF = supply(() -> safe(() -> catalog.authors(workId, 10, 0).items().stream()
+            .map(a -> new Author(a.personId(), a.name(), a.attribution())).toList(), warnings));
+        CompletableFuture<List<Claim>> claimsF = supply(() -> safe(() -> catalog.claims(workId, PAGE, 0).items(), warnings));
+        CompletableFuture<List<Background>> bgsF = supply(() -> oneTextPerLayer(safe(() -> catalog.backgrounds(workId, PAGE, 0).items(), warnings)));
+
+        LessonEntry lesson = lessonF.join();
         // Prefer the exact text version the published script was compiled against; else the first published one.
-        LessonEntry lesson = mapper.latestLesson(workId);
         TextVersion version = null;
-        List<TextVersion> versions = catalog.versions(workId, PAGE, 0).items();
+        List<TextVersion> versions = versionsF.join();
         if (lesson != null) {
             for (TextVersion v : versions) if (v.id().equals(lesson.textVersionId())) { version = v; break; }
         }
@@ -105,41 +117,51 @@ public class ContentService {
         if (version == null) throw new NotFound("no published text version");   // sample spec 8.2: not fully published -> 404
 
         final String versionId = version.id();
-        List<Line> lines = new ArrayList<>();
-        for (int offset = 0; offset < MAX_LINES; offset += PAGE) {
-            Page<TextLine> page = catalog.lines(versionId, PAGE, offset);
-            for (TextLine l : page.items()) if (lines.size() < MAX_LINES) lines.add(new Line(l.lineSeq(), l.content(), l.pinyin()));
-            if (!page.hasMore()) break;
-        }
-        if (lines.isEmpty()) throw new NotFound("no published lines");
+        CompletableFuture<List<Line>> linesF = supply(() -> {
+            List<Line> lines = new ArrayList<>();
+            for (int offset = 0; offset < MAX_LINES; offset += PAGE) {
+                Page<TextLine> page = catalog.lines(versionId, PAGE, offset);
+                for (TextLine l : page.items()) if (lines.size() < MAX_LINES) lines.add(new Line(l.lineSeq(), l.content(), l.pinyin()));
+                if (!page.hasMore()) break;
+            }
+            return lines;
+        });
+        CompletableFuture<List<AnnotationItem>> annotationsF = supply(() -> safe(() -> mapper.annotations(versionId), warnings));
 
-        List<AnnotationItem> annotations = safe(() -> mapper.annotations(versionId), warnings);
+        List<Background> bgs = bgsF.join();
+        // Per background: its backing claim (史实/理解/演绎 + certainty) and its line links, fanned out per bg.
+        List<CompletableFuture<Object[]>> bgF = new ArrayList<>();
+        for (Background b : bgs) bgF.add(supply(() -> new Object[] {
+            claimOrNull(b.claimId()),
+            safe(() -> catalog.backgroundLines(b.id(), PAGE, 0).items(), warnings) }));
+
+        List<Line> lines = linesF.join();
+        if (lines.isEmpty()) throw new NotFound("no published lines");
+        List<AnnotationItem> annotations = annotationsF.join();
         if (annotations.isEmpty()) warnings.add("annotations: none published");
 
-        List<Background> bgs = oneTextPerLayer(safe(() -> catalog.backgrounds(workId, PAGE, 0).items(), warnings));
         List<BackgroundItem> backgrounds = new ArrayList<>();
         List<Relation> relations = new ArrayList<>();
-        for (Background b : bgs) {
-            // The claim behind a background says whether the text is 史实 / 理解 / 演绎 and how sure we are.
-            Claim backing = claimOrNull(b.claimId());
+        for (int i = 0; i < bgs.size(); i++) {          // bgs order, so the pack is byte-stable across fan-out
+            Background b = bgs.get(i);
+            Object[] got = bgF.get(i).join();
+            Claim backing = (Claim) got[0];
             backgrounds.add(new BackgroundItem(b.id(), b.layer(), b.bodyText(), b.claimId(),
                 backing == null ? null : backing.claimKind(), backing == null ? null : backing.certainty()));
-            for (BackgroundLine bl : safe(() -> catalog.backgroundLines(b.id(), PAGE, 0).items(), warnings))
+            for (BackgroundLine bl : (List<BackgroundLine>) got[1])
                 if (versionId.equals(bl.versionId())) relations.add(new Relation(b.id(), bl.lineSeq()));
         }
 
-        List<Author> authors = safe(() -> catalog.authors(workId, 10, 0).items().stream()
-            .map(a -> new Author(a.personId(), a.name(), a.attribution())).toList(), warnings);
-
+        List<Author> authors = authorsF.join();
         List<DateClaim> written = new ArrayList<>();
-        for (Claim c : safe(() -> catalog.claims(workId, PAGE, 0).items(), warnings))
+        for (Claim c : claimsF.join())
             if (c.propertyKey() != null && c.propertyKey().startsWith("time."))
                 written.add(new DateClaim(c.id(), c.propertyKey(), c.valueText(), c.certainty(), Boolean.TRUE.equals(c.selected())));
 
         String notice = lesson != null && lesson.coverageNotice() != null && !lesson.coverageNotice().isBlank()
             ? lesson.coverageNotice() : DEFAULT_COVERAGE;
         return new Pack(workId, detail.content().title(), authors, versionId, lines, annotations, backgrounds,
-            relations, written, notice, warnings);
+            relations, written, notice, new ArrayList<>(warnings));
     }
 
     /* ---------- bundles ---------- */
@@ -200,6 +222,18 @@ public class ContentService {
     }
 
     /* ---------- helpers ---------- */
+
+    /** Bounded fan-out for the independent remote reads. 8 threads < Druid max-active (20). */
+    private static final java.util.concurrent.ExecutorService READ_FANOUT =
+        java.util.concurrent.Executors.newFixedThreadPool(8, r -> {
+            Thread t = new Thread(r, "student-read-fanout");
+            t.setDaemon(true);
+            return t;
+        });
+
+    private static <T> CompletableFuture<T> supply(java.util.function.Supplier<T> read) {
+        return CompletableFuture.supplyAsync(read, READ_FANOUT);
+    }
 
     private static void checkId(String id) {
         if (id == null || !ID.matcher(id).matches()) throw new BadRequest("invalid id");
