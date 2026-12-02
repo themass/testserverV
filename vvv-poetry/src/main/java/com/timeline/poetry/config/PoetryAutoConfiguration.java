@@ -59,6 +59,25 @@ import org.springframework.context.annotation.Import;
 @ConditionalOnBean({SqlSessionFactory.class, PlatformTransactionManager.class})
 @ConditionalOnProperty(prefix = "poetry", name = "enabled", havingValue = "true")
 public class PoetryAutoConfiguration {
+    /**
+     * 必须排在**所有** mapper bean 之前：同一个 @Configuration 里的 bean 按声明顺序实例化，
+     * 所以这个 bean 保证在任何 poetry mapper 建起来之前把时间 handler 装上（见该类注释）。
+     *
+     * <p>没有它，Studio 写通道在 Druid 连接池下每次写都失败：插入成功、读回时
+     * {@code LocalDateTimeTypeHandler} 撞 Druid 1.1.9 未实现的
+     * {@code ResultSet.getObject(int, Class)} → 事务回滚。2026-11-28 生产实锤
+     * （第一条工单建不进去，poetry_agent_task 恒为 0 行）。测试用 H2 直连不支持出这个形状，
+     * 所以只有真连接池上才炸——回归测试见 DruidTimeHandlerTest。
+     */
+    @Bean
+    public DruidSafeTimeHandlerInstaller poetryDruidSafeTimeHandlers(SqlSessionFactory factory) {
+        com.timeline.poetry.persistence.DruidSafeTimeHandlers.install(factory.getConfiguration());
+        return new DruidSafeTimeHandlerInstaller();
+    }
+
+    /** 标记 bean：装配动作在工厂方法里已经做完，bean 本身只用于让 Spring 保留这个步骤。 */
+    public static final class DruidSafeTimeHandlerInstaller { }
+
     @Bean
     public PoetryController poetryController(PoetryCatalog catalog) { return new PoetryController(catalog); }
 
