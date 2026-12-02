@@ -35,9 +35,17 @@ NOT_AUTHED NOT_IN_ROOM ALREADY_IN_ROOM ROOM_NOT_FOUND ROOM_FULL ROOM_IN_GAME
 NOT_HOST NOT_READY STALE_RULES BAD_RULES TARGET_NOT_FOUND TARGET_READY BANNED SESSION_CLOSED
 PHASE_LOCKED WRONG_PHASE PAUSED NOT_YOUR_TURN BAD_MOVE OUT_OF_RANGE REPEAT_SHOT INVALID_PLACEMENT
 TICKET_DENIED BALANCE_LOW QUOTA_EXCEEDED NOT_IN_QUEUE
+VENUE_CLOSED
+ADMIN_DISABLED VENUE_NOT_FOUND PRESET_NOT_FOUND
+CAMPAIGN_LOCKED CAMPAIGN_NOT_FOUND
 AD_CHALLENGE_INVALID AD_TOO_FAST
 RATE_LIMITED INTERNAL
 ```
+
+运营层（2026-12-02）新增语义：`VENUE_CLOSED` = `queue.join` 的 (capacity,preset,ticket) 三元组在
+`game_venue` 里无行或已停用；`ADMIN_DISABLED` = HTTP 管理面 token 未配置时整族关闭（"未配置即关闭"）；
+`CAMPAIGN_LOCKED` = 闯关未到解锁序（严格 `seq == 已通最高关 + 1`，已赢的关重打也走这条）；
+`CAMPAIGN_NOT_FOUND` = `campaign.start` 的 seq 不在封闭目录（1..20）。
 
 其中 `BAD_MOVE` 保留给协议层的非法参数（形状对但取值越界一类）；引擎侧的非法操作会精确报
 `OUT_OF_RANGE` / `REPEAT_SHOT` / `INVALID_PLACEMENT`，客户端可按 code 区分提示文案。
@@ -46,7 +54,7 @@ RATE_LIMITED INTERNAL
 `NOT_ENOUGH_COINS` 收敛为 `BALANCE_LOW`；`DAILY_TICKET_LIMIT` / `AD_LIMIT` 收敛为 `QUOTA_EXCEEDED`
 （`data.message` 区分场景）。
 
-## 命令清单（20 条，逐条对应 TS 版；2026-12-01 三端开工新增广告腿 `ad.start`）
+## 命令清单（22 条，逐条对应 TS 版；2026-12-01 新增广告腿 `ad.start`，2026-12-02 运营层新增闯关腿 `campaign.*`）
 
 | cmd | data 要点 | 回执 evt |
 |---|---|---|
@@ -70,8 +78,23 @@ RATE_LIMITED INTERNAL
 | `coins.ledger` | — | `coins.ledger` |
 | `ad.start` | adRef（客户端自造，仅回传给广告 SDK extra 对账用） | `ad.challenge` |
 | `coin.adReward` | adRef, challenge（见下"广告两套信任模型"） | `coins.now` |
+| `campaign.state` | —（查询进度；`campaign.start` 成功也附带一帧） | `campaign.state` |
+| `campaign.start` | seq（1..20；严格解锁 seq==最高通关+1，已赢的关重打回 `CAMPAIGN_LOCKED`） | `campaign.state` + `table.state` |
 
-（心跳走 WS 协议层 ping/pong，不设应用命令。）
+（心跳走 WS 协议层 ping/pong，不设应用命令。打卡与场地目录走 HTTP：`GET/POST /api/game/v1/checkin`、
+`GET /api/game/v1/venues`，不经 WS。）
+
+### 闯关（2026-12-02，运营层 spec §5.5，裁决 R5）
+
+- `campaign.state` 的 `data`：`{ levels: [{ seq, won, bestMoves }], next }`——`levels` 恒为封闭目录
+  全 20 关（没打过的关 `won=false`、`bestMoves=null`）；`next` = 下一可打关，全通关回 21 哨兵。
+- `campaign.start` 成功：先退当前桌与匹配队列（同 `practice.create`），建 `practice` 桌
+  （capacity=2 + 1 电脑，难度取关卡 `bot_tier`），规则即关卡参数；本桌 `table.state` 起
+  多带一个 `campaignSeq` 字段（**wire v:1 additive**：只有闯关桌发这字段，旧客户端零感知）。
+- 结算腿：胜局发关卡奖励（`coins.now reason="campaign"`，金额=目录 `reward_coins`），
+  **不吃** +5 完成币；负局一分钱不发。段位/MMR 冻结（人机局既有口径）。
+  `game_match` 记 `mode='campaign', preset='campaign', ticket='free', capacity=2, human_count=1`（审计桶）。
+- 目录封闭（admin 不可编辑关卡，R5）；服务端未装配闯关时 `campaign.*` 回 `UNSUPPORTED`。
 
 ### 广告两套信任模型（2026-12-01，spec §5.4）
 
@@ -102,6 +125,7 @@ challenge 由 `ad.start` 签发（Redis `game:ad:chal:<userId>`，TTL 300s，**�
 `game.playerOut`（melee：某人出局，当场公开）
 `player.presence`（座位在线态变化）`profile.now` `rank.changed` `rank.list` `coins.now` `coins.ledger`
 `ad.challenge`（`ad.start` 的回执：`data: { challenge, expiresInMs: 300000 }`）
+`campaign.state`（`campaign.state`/`campaign.start` 的回执：`data: { levels:[{seq,won,bestMoves}], next }`，见上"闯关"）
 
 ## 与 TS 协议的行为不变式（移植时逐条对拍）
 
