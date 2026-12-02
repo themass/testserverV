@@ -105,6 +105,33 @@ class GameEnvelopeCodecTest {
         assertEquals("INTERNAL", node.get("data").get("message").asText());
     }
 
+    // perf spec §C：信封级 serverNowMs（客户端时钟校准）。加性字段：旧客户端忽略，
+    // 旧 jar（不发该字段）客户端解码照旧成功。
+
+    @Test
+    void encodeCarriesServerNowMs() {
+        String json = GameEnvelopeCodec.encode(mapper, GameEvt.PHASE_CHANGED, 44, null,
+            mapper.createObjectNode().put("phase", "playing"), 1_700_000_000_123L);
+        JsonNode node = parse(json);
+        assertEquals(1_700_000_000_123L, node.get("serverNowMs").asLong());
+    }
+
+    @Test
+    void encodeErrorCarriesServerNowMsToo() {
+        String json = GameEnvelopeCodec.encodeError(mapper, GameErrorCode.NOT_YOUR_TURN, "m", 45, 9L,
+            1_700_000_000_456L);
+        assertEquals(1_700_000_000_456L, parse(json).get("serverNowMs").asLong());
+    }
+
+    @Test
+    void legacyEncodeOverloadStillWorks() {
+        // 5 参旧签名 = 墙钟兜底（Hub 外路径）：事件帧仍带 serverNowMs（合理正值）
+        String json = GameEnvelopeCodec.encode(mapper, GameEvt.TABLE_STATE, 41, null, null);
+        JsonNode node = parse(json);
+        assertEquals("table.state", node.get("evt").asText());
+        assertTrue(node.get("serverNowMs").asLong() > 1_000_000_000_000L);
+    }
+
     // ---------------------------------------------------------------- 枚举词表
 
     @Test

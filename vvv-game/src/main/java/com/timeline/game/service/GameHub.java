@@ -951,13 +951,13 @@ public final class GameHub implements GameCommandSink {
     }
 
     private void send(Session session, GameEvt evt, Long ref, ObjectNode data) {
-        session.conn.send(GameEnvelopeCodec.encode(mapper, evt, ++session.seq, ref, data));
+        session.conn.send(GameEnvelopeCodec.encode(mapper, evt, ++session.seq, ref, data, nowMs.getAsLong()));
     }
 
     private void error(Session session, long ref, GameErrorCode code, String message) {
         // 命令触发的错误回 ref；生命周期触发的（leaveCurrent）无 ref，ref 传 0 表示无回执关联
         session.conn.send(GameEnvelopeCodec.encodeError(mapper, code, message,
-            ++session.seq, ref == 0 ? null : ref));
+            ++session.seq, ref == 0 ? null : ref, nowMs.getAsLong()));
     }
 
     /**

@@ -57,8 +57,10 @@ public final class GameEnvelopeCodec {
         return DecodeResult.ok(new Inbound(cmd, seqNode.asLong(), data));
     }
 
-    /** 编码一条服务端事件。data 为 null 时省略 data 字段。 */
-    public static String encode(ObjectMapper mapper, GameEvt evt, long seq, Long ref, JsonNode data) {
+    /** 编码一条服务端事件。data 为 null 时省略 data 字段。
+     *  serverNowMs（perf spec §C）：信封级服务器时刻，客户端据此校准设备时钟；
+     *  加性字段——旧客户端解析时忽略，旧 jar（不带该字段）新客户端 offset 保持 0。 */
+    public static String encode(ObjectMapper mapper, GameEvt evt, long seq, Long ref, JsonNode data, long serverNowMs) {
         ObjectNode node = mapper.createObjectNode();
         node.put("v", PROTOCOL_VERSION);
         node.put("evt", evt.wire);
@@ -67,14 +69,25 @@ public final class GameEnvelopeCodec {
         if (ref != null) node.put("ref", ref);
         else node.putNull("ref");
         node.set("data", data == null ? mapper.createObjectNode() : data);
+        node.put("serverNowMs", serverNowMs);
         return node.toString();
+    }
+
+    /** 旧 5 参签名：墙钟兜底（Hub 外路径用；Hub 走 6 参注入时钟）。 */
+    public static String encode(ObjectMapper mapper, GameEvt evt, long seq, Long ref, JsonNode data) {
+        return encode(mapper, evt, seq, ref, data, System.currentTimeMillis());
     }
 
     /** 统一错误回执。 */
     public static String encodeError(ObjectMapper mapper, GameErrorCode code, String message, long seq, Long ref) {
+        return encodeError(mapper, code, message, seq, ref, System.currentTimeMillis());
+    }
+
+    public static String encodeError(ObjectMapper mapper, GameErrorCode code, String message, long seq, Long ref,
+                                     long serverNowMs) {
         ObjectNode data = mapper.createObjectNode();
         data.put("code", code.name());
         data.put("message", message == null ? code.name() : message);
-        return encode(mapper, GameEvt.ERROR, seq, ref, data);
+        return encode(mapper, GameEvt.ERROR, seq, ref, data, serverNowMs);
     }
 }
