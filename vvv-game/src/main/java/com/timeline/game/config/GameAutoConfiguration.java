@@ -7,6 +7,7 @@ import com.timeline.game.api.GameHandshakeInterceptor;
 import com.timeline.game.api.GameWebSocketHandler;
 import com.timeline.game.persistence.GameCoinLedgerMapper;
 import com.timeline.game.persistence.GameAdminLogMapper;
+import com.timeline.game.persistence.GameCampaignMapper;
 import com.timeline.game.persistence.GameCheckinMapper;
 import com.timeline.game.persistence.GameMatchMapper;
 import com.timeline.game.persistence.GameOpsMapper;
@@ -17,6 +18,7 @@ import com.timeline.game.persistence.GameSeasonMapper;
 import com.timeline.game.persistence.GameShotMapper;
 import com.timeline.game.persistence.GameWalletMapper;
 import com.timeline.game.service.GameAdService;
+import com.timeline.game.service.GameCampaignService;
 import com.timeline.game.service.GameCheckinService;
 import com.timeline.game.service.GameHub;
 import com.timeline.game.service.GameOpsCatalog;
@@ -164,6 +166,13 @@ public class GameAutoConfiguration {
         return bean;
     }
 
+    @Bean
+    public MapperFactoryBean<GameCampaignMapper> gameCampaignMapper(SqlSessionFactory factory) {
+        MapperFactoryBean<GameCampaignMapper> bean = new MapperFactoryBean<>(GameCampaignMapper.class);
+        bean.setSqlSessionFactory(factory);
+        return bean;
+    }
+
     // ---------------------------------------------------------------- 公共时钟
 
     /**
@@ -210,8 +219,18 @@ public class GameAutoConfiguration {
                                                        GameProgressMapper progress,
                                                        GameProfileMapper profile,
                                                        GameWalletService wallet,
-                                                       GameShotMapper shot, ZoneId zone) {
-        return new GameSettlementService(match, matchPlayer, progress, profile, wallet, shot, zone);
+                                                       GameShotMapper shot,
+                                                       GameCampaignMapper campaignProgress,
+                                                       ZoneId zone) {
+        return new GameSettlementService(match, matchPlayer, progress, profile, wallet, shot,
+            campaignProgress, zone);
+    }
+
+    /** 闯关进度服务（运营层 §5.5）：解锁判定与进度视图；写腿在结算服务（campaignProgress 直连 mapper）。 */
+    @Bean
+    public GameCampaignService gameCampaignService(GameCampaignMapper campaignMapper,
+                                                   GameOpsCatalog catalog) {
+        return new GameCampaignService(campaignMapper, catalog);
     }
 
     @Bean
@@ -297,7 +316,7 @@ public class GameAutoConfiguration {
                            GameProfileService profiles, GameWalletService wallet,
                            GameSettlementService settlement, Matchmaking matchmaking,
                            GameSeasonService seasons, GameAdService adService,
-                           GameOpsCatalog ops,
+                           GameOpsCatalog ops, GameCampaignService campaignService,
                            @Value("${game.ad.requireCallback:false}") boolean adRequireCallback,
                            @Value("${game.room.idleTtlMs:600000}") long roomIdleTtlMs,
                            @Value("${game.room.activeTtlMs:14400000}") long roomActiveTtlMs,
@@ -316,7 +335,7 @@ public class GameAutoConfiguration {
         return new GameHub(new com.fasterxml.jackson.databind.ObjectMapper(), clock::millis, zone,
             profiles, wallet, settlement, matchmaking,
             null, null, seasons::sweep, tx, adService, adRequireCallback, ops,
-            new GameHub.RoomTtl(roomIdleTtlMs, roomActiveTtlMs));
+            new GameHub.RoomTtl(roomIdleTtlMs, roomActiveTtlMs), campaignService);
     }
 
     /**

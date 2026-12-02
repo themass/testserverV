@@ -68,6 +68,8 @@ public final class HubOutbound {
         }
         node.set("lastResult", t.lastResult() == null
             ? node.nullNode() : tableResultNode(mapper, t.lastResult()));
+        // 闯关桌才发 campaignSeq（wire v:1 additive；非闯关桌字段缺省，旧客户端零感知）
+        if (t.campaignSeq() != null) node.put("campaignSeq", t.campaignSeq());
         return node;
     }
 

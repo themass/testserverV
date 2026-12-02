@@ -14,6 +14,7 @@ import com.timeline.game.domain.Coins;
 import com.timeline.game.domain.Mulberry32;
 import com.timeline.game.domain.Rank;
 import com.timeline.game.persistence.GameCoinLedgerMapper;
+import com.timeline.game.persistence.GameCampaignMapper;
 import com.timeline.game.persistence.GameMatchMapper;
 import com.timeline.game.persistence.GameMatchPlayerMapper;
 import com.timeline.game.persistence.GameOpsMapper;
@@ -131,6 +132,7 @@ class GameHubTest {
         cfg.addMapper(GameSeasonMapper.class);
         cfg.addMapper(GameShotMapper.class);
         cfg.addMapper(GameOpsMapper.class);
+        cfg.addMapper(GameCampaignMapper.class);
         factory = new SqlSessionFactoryBuilder().build(cfg);
         session = factory.openSession(true);
         matchMapper = session.getMapper(GameMatchMapper.class);
@@ -222,6 +224,34 @@ class GameHubTest {
             Matchmaking.perCapacity(null, Map.of(2, 1L, 3, 1L, 4, 1L)),
             cyclingCodes("111111", "222222", "333333"), Mulberry32.of(42), null, null,
             null, false, null, ttl);
+    }
+
+    /** campaign 进度 mapper 版 opsMapper()：每调用开会话（结算写、解锁读都看最新行）。 */
+    private GameCampaignMapper campaignMapper() {
+        return (GameCampaignMapper) java.lang.reflect.Proxy.newProxyInstance(
+            GameCampaignMapper.class.getClassLoader(), new Class<?>[]{GameCampaignMapper.class},
+            (proxy, method, args) -> {
+                try (SqlSession s = factory.openSession(true)) {
+                    return method.invoke(s.getMapper(GameCampaignMapper.class), args);
+                }
+            });
+    }
+
+    /** 闯关版 Hub（2026-12-02 运营层 §5.5）：目录 + 进度服务 + 结算 campaign 腿。 */
+    private GameHub makeCampaignHub(GameOpsCatalog ops, GameCampaignService campaign) {
+        return makeCampaignHub(ops, campaign, Mulberry32.of(42));
+    }
+
+    private GameHub makeCampaignHub(GameOpsCatalog ops, GameCampaignService campaign,
+                                    java.util.function.DoubleSupplier rng) {
+        return new GameHub(mapper, clock::get, ZONE, profiles, wallet,
+            new GameSettlementService(matchMapper, session.getMapper(GameMatchPlayerMapper.class),
+                session.getMapper(GameProgressMapper.class),
+                session.getMapper(GameProfileMapper.class), wallet,
+                session.getMapper(GameShotMapper.class), campaignMapper(), ZONE),
+            Matchmaking.perCapacity(null, Map.of(2, 1L, 3, 1L, 4, 1L)),
+            cyclingCodes("111111", "222222", "333333"), rng, null, null,
+            null, false, ops, null, campaign);
     }
 
     /** 直改运营表（模拟 admin 写库；session 连接是 autocommit，改完 catalog.refresh 即见）。 */
@@ -705,6 +735,7 @@ class GameHubTest {
         String code = roomCodeOf("s1");
         JsonNode t = tableOf("s1");
         assertEquals("practice", t.path("kind").asText());
+        assertFalse(t.has("campaignSeq"), "非闯关桌不发 campaignSeq（wire v:1 additive 缺省）");
         assertTrue(t.path("hostId").isNull());
         int bots = 0;
         for (JsonNode s : t.path("seats")) if (s.path("bot").asBoolean()) bots++;
@@ -1407,6 +1438,148 @@ class GameHubTest {
         connect("s1", 10, null);
         send("s1", "coin.adReward", "{}");
         assertEquals(30, balance(10));  // 不带 challenge 也发（老口径）
+    }
+
+    // ================================================================ 闯关（运营层 §5.5）
+
+    @Test
+    void campaign未装配时campaign命令回UNSUPPORTED() {
+        connect("s1", 10, null);
+        send("s1", "campaign.state", "{}");
+        assertError("s1", "UNSUPPORTED");
+        send("s1", "campaign.start", "{\"seq\":1}");
+        assertError("s1", "UNSUPPORTED");
+    }
+
+    @Test
+    void 闯关开第一关建practice桌带campaignSeq规则取关卡quad补一电脑() {
+        GameOpsCatalog ops = new GameOpsCatalog(opsMapper(), 30_000);
+        hub = makeCampaignHub(ops, new GameCampaignService(campaignMapper(), ops));
+        connect("s1", 10, null);
+        send("s1", "campaign.start", "{\"seq\":1}");
+        JsonNode cs = last("s1", "campaign.state");
+        assertNotNull(cs, "campaign.start 成功必须回一帧 campaign.state");
+        assertEquals(1, cs.path("data").path("next").asInt());
+        assertEquals(20, cs.path("data").path("levels").size());
+        JsonNode t = tableOf("s1");
+        assertEquals("practice", t.path("kind").asText());
+        assertEquals(2, t.path("capacity").asInt());
+        assertEquals(1, t.path("campaignSeq").asInt());
+        assertEquals(8, t.path("rules").path("boardSize").asInt());
+        assertEquals(1, t.path("rules").path("planeCount").asInt());
+        assertEquals(30, t.path("rules").path("turnSeconds").asInt());
+        assertTrue(t.path("rules").path("hintAllowed").asBoolean());
+        int bots = 0;
+        for (JsonNode s : t.path("seats")) if (s.path("bot").asBoolean()) bots++;
+        assertEquals(1, bots, "第 1 关（easy）补一个电脑座位");
+        assertEquals(1, hub.peekTable(roomCodeOf("s1")).campaignSeq().intValue());
+    }
+
+    @Test
+    void 闯关严格解锁未通关开二三关被拒目录外关被拒() {
+        GameOpsCatalog ops = new GameOpsCatalog(opsMapper(), 30_000);
+        hub = makeCampaignHub(ops, new GameCampaignService(campaignMapper(), ops));
+        connect("s1", 10, null);
+        send("s1", "campaign.start", "{\"seq\":2}");
+        assertError("s1", "CAMPAIGN_LOCKED");
+        send("s1", "campaign.start", "{\"seq\":3}");
+        assertError("s1", "CAMPAIGN_LOCKED");
+        send("s1", "campaign.start", "{\"seq\":21}");
+        assertError("s1", "CAMPAIGN_NOT_FOUND");
+        // 进度写第 1 关后第 2 关可进；campaign.state 给 won/bestMoves/next
+        campaignMapper().upsertWin(10, 1, 12);
+        send("s1", "campaign.start", "{\"seq\":2}");
+        JsonNode cs = last("s1", "campaign.state");
+        assertEquals(2, cs.path("data").path("next").asInt());
+        JsonNode lv1 = cs.path("data").path("levels").get(0);
+        assertTrue(lv1.path("won").asBoolean());
+        assertEquals(12, lv1.path("bestMoves").asInt());
+        assertEquals("practice", tableOf("s1").path("kind").asText());
+        assertEquals(2, tableOf("s1").path("campaignSeq").asInt());
+        // 已赢的第 1 关不是下一关：重打按严格解锁被拒（奖励 uk 兜底之外，玩法上也不给重进）
+        send("s1", "room.leave", "{}");
+        send("s1", "campaign.start", "{\"seq\":1}");
+        assertError("s1", "CAMPAIGN_LOCKED");
+    }
+
+    @Test
+    void 闯关局落账走campaign桶不吃完成币不动段位() throws Exception {
+        GameOpsCatalog ops = new GameOpsCatalog(opsMapper(), 30_000);
+        hub = makeCampaignHub(ops, new GameCampaignService(campaignMapper(), ops));
+        connect("s1", 10, null);
+        send("s1", "campaign.start", "{\"seq\":1}");
+        send("s1", "game.place", "{\"planes\":[{\"row\":1,\"col\":1}]}");
+        // 掉线过宽限期判负：结算腿照走（R5 记账在此钉死），胜负为负 → 不发闯关奖励、不落进度。
+        hub.onDisconnect("s1");
+        advance(com.timeline.game.engine.Engine.DISCONNECT_GRACE_MS + 1_000);
+        // R5 口径：game_match mode='campaign' preset='campaign' ticket='free' capacity=2 human_count=1
+        try (var st = session.getConnection().createStatement();
+             var rs = st.executeQuery("SELECT mode, preset, ticket, capacity, human_count "
+                 + "FROM game_match")) {
+            assertTrue(rs.next(), "campaign 局必须落 game_match 行");
+            assertEquals("campaign", rs.getString(1));
+            assertEquals("campaign", rs.getString(2));
+            assertEquals("free", rs.getString(3));
+            assertEquals(2, rs.getInt(4));
+            assertEquals(1, rs.getInt(5));
+            assertFalse(rs.next(), "该测试只开一桌");
+        }
+        // 不吃 GAME_GRANT（闯关局的币腿只有通关奖励；负局一分钱不发）
+        assertEquals(0, balance(10), "campaign 负局既无完成币也无闯关奖励");
+        for (var e : profiles.coinsLedger(10).entries()) {
+            assertFalse(e.entryKey().startsWith("game:"), "campaign 局禁写 game: 完成币账目");
+        }
+        // 段位冻结（withBots 现有冻结覆盖）+ 负局不落进度行
+        var p = profiles.profile(10, null, clock.get());
+        assertEquals(0, p.rank().wins());
+        assertEquals(0, p.rank().losses());
+        assertTrue(campaignMapper().progress(10).isEmpty());
+    }
+
+    @Test
+    void 闯关赢一局发关卡奖励写进度并解锁下一关() {
+        GameOpsCatalog ops = new GameOpsCatalog(opsMapper(), 30_000);
+        // rng 恒 0：先手骰 <0.5 归人类（座位 0），电脑 autoPlace 的洗牌 j 恒取 0 ⇒ 摆放恒确定
+        // （Placement.autoPlace(8,1,()->0.0) 与桌内电脑同式——随机流位置无关，靠的是常函数）。
+        hub = makeCampaignHub(ops, new GameCampaignService(campaignMapper(), ops), () -> 0.0);
+        connect("s1", 10, null);
+        send("s1", "campaign.start", "{\"seq\":1}");
+        assertNull(lastErrorCode("s1"), "第 1 关必须直接可进");
+        send("s1", "game.place", "{\"planes\":[{\"row\":1,\"col\":1}]}");
+        // 电脑的摆放计划建立在第一次 tick，actAt = 首 tick + 1200（rng=0）：两步推过它。
+        advance(1_300);
+        advance(1_300);
+        assertEquals("10", turnOf("s1"));
+        com.timeline.game.domain.Rules.Cell botHead =
+            com.timeline.game.domain.Placement.autoPlace(8, 1, () -> 0.0).get(0);
+        send("s1", "game.fire",
+            "{\"row\":" + botHead.row() + ",\"col\":" + botHead.col() + "}");
+        // 结算腿（§5.5）：只有关卡奖励 +30（种子 seq1），不吃完成币、段位冻结、命中照进。
+        assertEquals(30, balance(10));
+        JsonNode cn = last("s1", "coins.now");
+        assertNotNull(cn);
+        assertEquals(30, cn.path("data").path("delta").asInt());
+        assertEquals("campaign", cn.path("data").path("reason").asText());
+        assertEquals(0, count("s1", "rank.changed"));
+        var p = profiles.profile(10, null, clock.get());
+        assertEquals(1, p.rank().totalHits());
+        assertEquals(0, p.rank().wins());
+        // 进度：won=1、bestMoves=1（本局唯一一发）；campaign.state 查询给 next=2。
+        var prog = campaignMapper().progress(10);
+        assertEquals(1, prog.size());
+        assertEquals(1, prog.get(0).levelSeq());
+        assertEquals(1, prog.get(0).bestMoves());
+        send("s1", "campaign.state", "{}");
+        JsonNode cs = last("s1", "campaign.state");
+        assertEquals(2, cs.path("data").path("next").asInt());
+        assertTrue(cs.path("data").path("levels").get(0).path("won").asBoolean());
+        assertEquals(1, cs.path("data").path("levels").get(0).path("bestMoves").asInt());
+        // 桌随结算关闭后：已赢的第 1 关重打被拒（严格解锁）；第 2 关可进（仍 ch1：8/1/30）。
+        send("s1", "campaign.start", "{\"seq\":1}");
+        assertError("s1", "CAMPAIGN_LOCKED");
+        send("s1", "campaign.start", "{\"seq\":2}");
+        assertEquals(2, tableOf("s1").path("campaignSeq").asInt());
+        assertEquals(8, tableOf("s1").path("rules").path("boardSize").asInt());
     }
 
     // ================================================================ 跨季钩子

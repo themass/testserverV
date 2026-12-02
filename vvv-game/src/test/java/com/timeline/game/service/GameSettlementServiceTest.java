@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.timeline.game.domain.Coins;
 import com.timeline.game.domain.GameTypes;
 import com.timeline.game.persistence.GameCoinLedgerMapper;
+import com.timeline.game.persistence.GameCampaignMapper;
 import com.timeline.game.persistence.GameMatchMapper;
 import com.timeline.game.persistence.GameMatchPlayerMapper;
 import com.timeline.game.persistence.GameProfileMapper;
@@ -55,6 +56,7 @@ class GameSettlementServiceTest {
     private GameWalletMapper walletMapper;
     private GameCoinLedgerMapper ledgerMapper;
     private GameShotMapper shotMapper;
+    private GameCampaignMapper campaignMapper;
     private GameSettlementService svc;
 
     @BeforeEach
@@ -86,6 +88,7 @@ class GameSettlementServiceTest {
         cfg.addMapper(GameMatchPlayerMapper.class);
         cfg.addMapper(GameSeasonMapper.class);
         cfg.addMapper(GameShotMapper.class);
+        cfg.addMapper(GameCampaignMapper.class);
         SqlSessionFactory factory = new SqlSessionFactoryBuilder().build(cfg);
         session = factory.openSession(true);
         matchMapper = session.getMapper(GameMatchMapper.class);
@@ -94,9 +97,10 @@ class GameSettlementServiceTest {
         walletMapper = session.getMapper(GameWalletMapper.class);
         ledgerMapper = session.getMapper(GameCoinLedgerMapper.class);
         shotMapper = session.getMapper(GameShotMapper.class);
+        campaignMapper = session.getMapper(GameCampaignMapper.class);
         svc = new GameSettlementService(matchMapper, matchPlayerMapper, progressMapper,
             session.getMapper(GameProfileMapper.class),
-            new GameWalletService(walletMapper, ledgerMapper), shotMapper, ZONE);
+            new GameWalletService(walletMapper, ledgerMapper), shotMapper, campaignMapper, ZONE);
     }
 
     @AfterEach
@@ -133,6 +137,13 @@ class GameSettlementServiceTest {
                                                          List<Long> humans, GameTypes.GameResult result) {
         return new GameSettlementService.GameContext(gameId, kind, "duel", "standard", 2,
             ticket, ticketReward, humans, result, withBots, AT);
+    }
+
+    /** 闯关局上下文（R5）：kind=PRACTICE、mode/preset='campaign'、campaignSeq 非 null。 */
+    private static GameSettlementService.GameContext campaignCtx(String gameId, int seq,
+                                                                 List<Long> humans, GameTypes.GameResult result) {
+        return new GameSettlementService.GameContext(gameId, GameTypes.TableKind.PRACTICE,
+            "campaign", "campaign", 2, null, 0, humans, result, true, AT, seq);
     }
 
     private void recordTwoHumans(String gameId) {
@@ -229,6 +240,81 @@ class GameSettlementServiceTest {
         assertEquals(1, bot.bot());
         // +5 完成币人机局照发（spec §6.1"bot 局发 +5 完成币"）。
         assertEquals(5, walletMapper.wallet(10L).coinBalance());
+    }
+
+    // ---------------------------------------------------------------- 闯关（运营层 §5.5，R5）
+
+    @Test
+    void campaignWinGrantsLevelRewardWritesProgressAndSkipsGameGrant() {
+        svc.recordStart("cp:1", 1, "campaign", "campaign", 2, "free", 8, 1, START,
+            java.util.Arrays.asList(10L, null), 0, 0);
+        GameSettlementService.SettleOutcome out = svc.settle(
+            campaignCtx("cp:1", 1, List.of(10L), duel10Beats20()),
+            List.of(new GameSettlementService.ShotRecord(10L, null, 5, 5, "head", "p1", START + 1000),
+                    new GameSettlementService.ShotRecord(null, 10L, 1, 1, "miss", "p0", START + 2000)));
+        assertTrue(out.claimed());
+        // 币腿只有关卡奖励（种子 seq1=30），不吃 GAME_GRANT 的 +5。
+        assertEquals(30, walletMapper.wallet(10L).coinBalance());
+        assertEquals(30, out.deltas().get(0).coinApplied());
+        assertEquals(1, ledgerCount(10L, "campaign:"));
+        assertEquals(0, ledgerCount(10L, "game:"));
+        // 进度：won=1、bestMoves = 本局该用户发数（game_shot 计数，只算人打的 1 发）。
+        var prog = campaignMapper.progress(10);
+        assertEquals(1, prog.size());
+        assertEquals(1, prog.get(0).levelSeq());
+        assertEquals(1, prog.get(0).won());
+        assertEquals(1, prog.get(0).bestMoves());
+        // 段位冻结（withBots 现有覆盖）：胜负场都不涨。
+        GameProgressMapper.ProgressRow p = progressMapper.progress(10L);
+        assertEquals(0, p.wins());
+        assertEquals(0, p.losses());
+    }
+
+    @Test
+    void campaignLossGrantsNothingAndWritesNoProgress() {
+        svc.recordStart("cp:2", 1, "campaign", "campaign", 2, "free", 8, 1, START,
+            java.util.Arrays.asList(10L, null), 0, 0);
+        GameTypes.GameResult lose = new GameTypes.GameResult(GameTypes.GameOverReason.LAST_STANDING,
+            List.of(new GameTypes.RankEntry("20", 1, null, 4),
+                    new GameTypes.RankEntry("10", 2, 3, 4)));
+        GameSettlementService.SettleOutcome out = svc.settle(
+            campaignCtx("cp:2", 1, List.of(10L), lose));
+        assertTrue(out.claimed());
+        assertEquals(0, out.deltas().get(0).coinApplied());
+        assertNull(walletMapper.wallet(10L), "campaign 负局一分钱不发（连完成币也没有）");
+        assertTrue(campaignMapper.progress(10).isEmpty());
+    }
+
+    @Test
+    void campaignReplaySecondWinGrantsZeroAndBestMovesStaysMin() {
+        // 第一次过第 2 关：3 发取胜 → +40、bestMoves=3。
+        svc.recordStart("cp:3", 1, "campaign", "campaign", 2, "free", 8, 1, START,
+            java.util.Arrays.asList(10L, null), 0, 0);
+        svc.settle(campaignCtx("cp:3", 2, List.of(10L), duel10Beats20()),
+            List.of(new GameSettlementService.ShotRecord(10L, null, 5, 5, "head", "p1", START + 1000),
+                    new GameSettlementService.ShotRecord(10L, null, 5, 6, "body", "p1", START + 1500),
+                    new GameSettlementService.ShotRecord(10L, null, 6, 5, "body", "p1", START + 1700)));
+        assertEquals(40, walletMapper.wallet(10L).coinBalance());
+
+        // 同关再打赢一次（另一局，claim 各自成立）：发币腿撞 ledger uk → applied=0；
+        // 进度不劣化——更差的重放（5 发）不动 bestMoves（mapper LEAST，Review Focus #3）。
+        svc.recordStart("cp:4", 1, "campaign", "campaign", 2, "free", 8, 1, START,
+            java.util.Arrays.asList(10L, null), 0, 0);
+        var shots5 = new java.util.ArrayList<GameSettlementService.ShotRecord>();
+        for (int i = 0; i < 5; i++) {
+            shots5.add(new GameSettlementService.ShotRecord(10L, null, 4, 4 + i % 3,
+                i == 4 ? "head" : "miss", "p1", START + 3000 + i * 100));
+        }
+        GameSettlementService.SettleOutcome second =
+            svc.settle(campaignCtx("cp:4", 2, List.of(10L), duel10Beats20()), shots5);
+        assertTrue(second.claimed());
+        assertEquals(0, second.deltas().get(0).coinApplied(), "uk campaign:10:2 兜底：重放不重发");
+        assertEquals(40, walletMapper.wallet(10L).coinBalance());
+        assertEquals(1, ledgerCount(10L, "campaign:"));
+        var prog = campaignMapper.progress(10);
+        assertEquals(1, prog.size());
+        assertEquals(2, prog.get(0).levelSeq());
+        assertEquals(3, prog.get(0).bestMoves(), "更差的重放不劣化最好成绩");
     }
 
     // ---------------------------------------------------------------- 计分局

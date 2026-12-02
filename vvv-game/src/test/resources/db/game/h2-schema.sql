@@ -10,6 +10,8 @@
 -- 生产库永远执行真正的 V001，这里只是让 mapper 的 SQL 能在 CI 里跑起来。
 -- ============================================================================
 
+DROP TABLE IF EXISTS game_campaign_progress;
+DROP TABLE IF EXISTS game_campaign_level;
 DROP TABLE IF EXISTS game_admin_log;
 DROP TABLE IF EXISTS game_checkin;
 DROP TABLE IF EXISTS game_venue;
@@ -233,3 +235,47 @@ INSERT INTO game_venue (capacity, preset, ticket, label, fee, reward, sort_order
   (4, 'expert',    'free',     '免费',   0,   0, 33),
   (4, 'expert',    'standard', '标准',  50,  80, 34),
   (4, 'expert',    'advanced', '高级', 100, 160, 35);
+
+-- ---- V005 闯关（与 db/game/V005__campaign.sql 等价） ----
+CREATE TABLE game_campaign_level (
+  seq INT NOT NULL PRIMARY KEY,
+  chapter INT NOT NULL,
+  label VARCHAR(32) NOT NULL,
+  board_size SMALLINT NOT NULL,
+  plane_count SMALLINT NOT NULL,
+  turn_seconds SMALLINT NOT NULL,
+  hint_allowed TINYINT NOT NULL DEFAULT 0,
+  bot_tier VARCHAR(8) NOT NULL,
+  reward_coins INT NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE game_campaign_progress (
+  user_id BIGINT NOT NULL,
+  level_seq INT NOT NULL,
+  won TINYINT NOT NULL DEFAULT 0,
+  best_moves INT DEFAULT NULL,
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (user_id, level_seq)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+INSERT INTO game_campaign_level (seq, chapter, label, board_size, plane_count, turn_seconds, hint_allowed, bot_tier, reward_coins) VALUES
+  ( 1, 1, '第 1 关',  8, 1, 30, 1, 'easy',   30),
+  ( 2, 1, '第 2 关',  8, 1, 30, 1, 'easy',   40),
+  ( 3, 1, '第 3 关',  8, 1, 30, 1, 'easy',   50),
+  ( 4, 1, '第 4 关',  8, 1, 30, 1, 'easy',   60),
+  ( 5, 1, '第 5 关',  8, 1, 30, 1, 'easy',   70),
+  ( 6, 2, '第 6 关', 10, 1, 20, 1, 'normal',  80),
+  ( 7, 2, '第 7 关', 10, 1, 20, 1, 'normal',  90),
+  ( 8, 2, '第 8 关', 10, 1, 20, 1, 'normal', 100),
+  ( 9, 2, '第 9 关', 10, 1, 20, 1, 'normal', 110),
+  (10, 2, '第 10 关', 10, 1, 20, 1, 'normal', 120),
+  (11, 3, '第 11 关', 12, 2, 20, 0, 'normal', 130),
+  (12, 3, '第 12 关', 12, 2, 20, 0, 'normal', 140),
+  (13, 3, '第 13 关', 12, 2, 20, 0, 'hard',   150),
+  (14, 3, '第 14 关', 12, 2, 20, 0, 'hard',   160),
+  (15, 3, '第 15 关', 12, 2, 20, 0, 'hard',   170),
+  (16, 4, '第 16 关', 14, 3, 15, 0, 'hard',   180),
+  (17, 4, '第 17 关', 14, 3, 15, 0, 'hard',   190),
+  (18, 4, '第 18 关', 14, 3, 15, 0, 'hard',   200),
+  (19, 4, '第 19 关', 14, 3, 15, 0, 'hard',   210),
+  (20, 4, '第 20 关', 14, 3, 15, 0, 'hard',   220);

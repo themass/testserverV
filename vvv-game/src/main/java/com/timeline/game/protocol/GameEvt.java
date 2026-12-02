@@ -28,6 +28,7 @@ public enum GameEvt {
     COINS_NOW("coins.now"),
     COINS_LEDGER("coins.ledger"),
     AD_CHALLENGE("ad.challenge"),
+    CAMPAIGN_STATE("campaign.state"),
     ERROR("error");
 
     public final String wire;

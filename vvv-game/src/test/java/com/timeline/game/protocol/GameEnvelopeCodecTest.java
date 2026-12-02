@@ -149,12 +149,13 @@ class GameEnvelopeCodecTest {
 
     @Test
     void cmdWireVocabularyMatchesProtocolDoc() {
-        // protocol.md 的 20 条命令，一字不差（ad.start 是 2026-12-01 三端开工加的广告腿）
+        // protocol.md 的 22 条命令，一字不差（ad.start 是 2026-12-01 三端开工加的广告腿；
+        // campaign.start/state 是 2026-12-02 运营层 §5.5 闯关腿——state 既作查询 cmd 也作应答 evt）
         String[] expected = {
             "profile.get", "nickname.set", "room.create", "room.join", "room.list", "room.rules",
             "room.ready", "room.leave", "room.kick", "room.listed", "queue.join", "queue.leave",
             "practice.create", "game.place", "game.fire", "game.item", "rank.list", "coins.ledger",
-            "coin.adReward", "ad.start"};
+            "coin.adReward", "ad.start", "campaign.start", "campaign.state"};
         assertEquals(expected.length, GameCmd.values().length);
         for (String wire : expected) {
             assertFalse(GameCmd.fromWire(wire) == null, "命令缺失: " + wire);

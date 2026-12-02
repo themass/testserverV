@@ -120,6 +120,8 @@ public final class GameHub implements GameCommandSink {
     private final GameOpsCatalog ops;
     /** 好友房 TTL（运营层 §5.1，可空 = tick 跳过回收——旧测试/降级形态）。 */
     private final RoomTtl roomTtl;
+    /** 闯关进度（运营层 §5.5，可空 = campaign.* 命令回 UNSUPPORTED——旧装配/降级形态）。 */
+    private final GameCampaignService campaign;
 
     /**
      * 跨季重置钩子（并行重构约定）：tick 每轮先交给它做 DB 侧翻页（生产实现就是
@@ -233,6 +235,24 @@ public final class GameHub implements GameCommandSink {
                    SeasonResetHook seasonResetHook, TxRunner txRunner,
                    GameAdService adService, boolean adRequireCallback,
                    GameOpsCatalog ops, RoomTtl roomTtl) {
+        this(mapper, nowMs, zone, profiles, wallet, settlement, matchmaking,
+            roomCodeSupplier, rng, seasonResetHook, txRunner, adService, adRequireCallback,
+            ops, roomTtl, null);
+    }
+
+    /**
+     * 闯关扩展构造（2026-12-02 运营层 §5.5）。
+     *
+     * @param campaign 闯关进度服务；非 null = campaign.start/campaign.state 开通，
+     *                 campaign 桌结算走闯关分支；null = campaign.* 回 UNSUPPORTED。
+     */
+    public GameHub(ObjectMapper mapper, LongSupplier nowMs, java.time.ZoneId zone,
+                   GameProfileService profiles, GameWalletService wallet,
+                   GameSettlementService settlement, Matchmaking matchmaking,
+                   Supplier<String> roomCodeSupplier, DoubleSupplier rng,
+                   SeasonResetHook seasonResetHook, TxRunner txRunner,
+                   GameAdService adService, boolean adRequireCallback,
+                   GameOpsCatalog ops, RoomTtl roomTtl, GameCampaignService campaign) {
         this.mapper = mapper;
         this.nowMs = nowMs;
         this.zone = zone;
@@ -248,6 +268,7 @@ public final class GameHub implements GameCommandSink {
         this.adRequireCallback = adRequireCallback;
         this.ops = ops;
         this.roomTtl = roomTtl;
+        this.campaign = campaign;
     }
 
     /** 便捷构造：随机房间号 + 非确定随机源 + 无跨季钩子 + 无事务包装（测试请走全参构造注入确定性）。 */
@@ -448,6 +469,35 @@ public final class GameHub implements GameCommandSink {
                 if (r.error() != null) { error(session, in.seq(), r.error(), "广告奖励失败"); return; }
                 sendToPlayer(playerId, GameEvt.COINS_NOW, in.seq(),
                     HubOutbound.coinsNowNode(mapper, r.granted(), "ad", r.balance(), false));
+            }
+            case CAMPAIGN_STATE -> {
+                if (campaign == null || ops == null) {
+                    error(session, in.seq(), GameErrorCode.UNSUPPORTED, "闯关未开放"); return;
+                }
+                send(session, GameEvt.CAMPAIGN_STATE, in.seq(), campaignStateNode(session.userId));
+            }
+            case CAMPAIGN_START -> {
+                if (campaign == null || ops == null) {
+                    error(session, in.seq(), GameErrorCode.UNSUPPORTED, "闯关未开放"); return;
+                }
+                int seq = data.path("seq").isIntegralNumber() ? data.get("seq").asInt() : 0;
+                var level = ops.campaignLevel(seq);
+                if (level == null) {
+                    error(session, in.seq(), GameErrorCode.CAMPAIGN_NOT_FOUND, "关卡不存在"); return;
+                }
+                if (!campaign.unlocked(session.userId, seq)) {
+                    error(session, in.seq(), GameErrorCode.CAMPAIGN_LOCKED, "先通关上一关"); return;
+                }
+                // 与 practice.create 同款：先退当前桌（对局中则整条命令被拒），并退出匹配队列。
+                if (!leaveCurrent(session, false)) return;
+                dropRoomSub(session.clientId);
+                // 复用 practice 管道（§5.5）：PRACTICE 桌 + 1 个难度取 bot_tier 的电脑。
+                // 规则即关卡 quad（不经 preset 目录——关卡参数就是玩法内容，R5）。
+                Ruleset.RuleSet rules = new Ruleset.RuleSet(level.boardSize(), level.planeCount(),
+                    level.turnSeconds(), level.hintAllowed());
+                Table newTable = newTable(GameTypes.TableKind.PRACTICE, 2, rules, false, null, seq);
+                joinTable(newTable, List.of(playerId), 1, mapTier(level.botTier()));
+                send(session, GameEvt.CAMPAIGN_STATE, in.seq(), campaignStateNode(session.userId));
             }
             case GAME_ITEM -> error(session, in.seq(), GameErrorCode.UNSUPPORTED, "道具未开放");
             default -> {
@@ -668,18 +718,49 @@ public final class GameHub implements GameCommandSink {
 
     private Table newTable(GameTypes.TableKind kind, int capacity, Ruleset.RuleSet rules,
                            boolean listed, Ruleset.PresetId preset) {
+        return newTable(kind, capacity, rules, listed, preset, null);
+    }
+
+    /** 闯关桌版（运营层 §5.5）：campaignSeq 非 null 折进 Table.Options，结算走闯关分支。 */
+    private Table newTable(GameTypes.TableKind kind, int capacity, Ruleset.RuleSet rules,
+                           boolean listed, Ruleset.PresetId preset, Integer campaignSeq) {
         String roomCode = uniqueRoomCode();
         AtomicInteger botSeq = new AtomicInteger();
         BiFunction<String, Integer, GameBot> botFactory = (difficulty, index) -> new BotPlayer(
             Table.BOT_ID_PREFIX + roomCode + ":" + index + ":" + botSeq.incrementAndGet(),
             Ruleset.PresetId.valueOf(difficulty), rng);
         Table.Options opts = new Table.Options(roomCode, kind, capacity, rules, nowMs.getAsLong(),
-            listed, null, botFactory, rng, preset);
+            listed, null, botFactory, rng, preset).withCampaign(campaignSeq);
         Table table = new Table(opts);
         tables.put(roomCode, table);
         membersByTable.put(roomCode, new HashSet<>());
         gamesPlayedByRoom.put(roomCode, 0);
         return table;
+    }
+
+    /** bot_tier 词表映射（§5.5 封闭目录）：easy→BEGINNER、normal→STANDARD、hard→ADVANCED；其余兜底 BEGINNER。 */
+    static Ruleset.PresetId mapTier(String tier) {
+        if (tier == null) return Ruleset.PresetId.BEGINNER;
+        switch (tier) {
+            case "easy": return Ruleset.PresetId.BEGINNER;
+            case "normal": return Ruleset.PresetId.STANDARD;
+            case "hard": return Ruleset.PresetId.ADVANCED;
+            default: return Ruleset.PresetId.BEGINNER;
+        }
+    }
+
+    /** campaign.state 应答 data（§5.5）：{levels:[{seq,won,bestMoves}], next:int}。 */
+    private ObjectNode campaignStateNode(long userId) {
+        ObjectNode node = mapper.createObjectNode();
+        var levels = node.putArray("levels");
+        for (var s : campaign.states(userId)) {
+            ObjectNode ln = levels.addObject();
+            ln.put("seq", s.seq());
+            ln.put("won", s.won());
+            if (s.bestMoves() == null) ln.putNull("bestMoves"); else ln.put("bestMoves", s.bestMoves());
+        }
+        node.put("next", campaign.nextLevel(userId));
+        return node;
     }
 
     /**
@@ -892,7 +973,7 @@ public final class GameHub implements GameCommandSink {
             // LastGame.result 是桌子级 TableResult(reason,ranking,botIds)；
             // 结算上下文只要对局结果本体（botIds 已折进 withBots 判定），名次序原样保留。
             new GameTypes.GameResult(game.result().reason(), game.result().ranking()),
-            withBots, now);
+            withBots, now, table.campaignSeq());
         GameSettlementService.SettleOutcome outcome = inTx(() -> settlement.settle(ctx, shots));
         // claimed=false：重放（同一 tableId:gamesPlayed 已结过），星/币不双发、也不再推
         if (!outcome.claimed()) return;
@@ -914,8 +995,10 @@ public final class GameHub implements GameCommandSink {
             }
             if (d.coinApplied() != 0) {
                 int balance = view.coins() == null ? 0 : view.coins().balance();
+                // campaign 桌的币腿是闯关奖励（reason=campaign），其余局仍是完成币（reason=game）。
                 sendToPlayer(pid, GameEvt.COINS_NOW, null,
-                    HubOutbound.coinsNowNode(mapper, d.coinApplied(), "game", balance, d.coinCapped()));
+                    HubOutbound.coinsNowNode(mapper, d.coinApplied(),
+                        table.campaignSeq() != null ? "campaign" : "game", balance, d.coinCapped()));
             }
         }
     }
@@ -951,10 +1034,15 @@ public final class GameHub implements GameCommandSink {
         final int ticketFee = booked == null ? 0 : booked.fee();
         final int ticketReward = booked == null ? 0 : booked.reward();
         // recordStart 与开局其余动作同事务（spec §6.12）；txRunner=null 直跑（测试/H2 autocommit）
+        // 闯关桌（R5）：mode/preset 都记 "campaign"（封闭目录不来自 Ruleset 预设）；
+        // ticket 无 booked 行 → recordStart 内落 "free"，capacity=2、human_count=1 由座位快照自然成立。
+        final boolean campaignTable = table.campaignSeq() != null;
+        final String modeKey = campaignTable ? "campaign" : table.engine().mode().name().toLowerCase();
+        final String presetKey = campaignTable ? "campaign"
+            : (table.preset() == null ? null : table.preset().name().toLowerCase());
         inTx(() -> {
             settlement.recordStart(gameId, Rank.seasonNumber(nowMs.getAsLong()),
-                table.engine().mode().name().toLowerCase(),
-                table.preset() == null ? null : table.preset().name().toLowerCase(),
+                modeKey, presetKey,
                 table.capacity(), ticketKey,
                 table.rules().boardSize(), table.rules().planeCount(), nowMs.getAsLong(), seatUsers,
                 ticketFee, ticketReward);

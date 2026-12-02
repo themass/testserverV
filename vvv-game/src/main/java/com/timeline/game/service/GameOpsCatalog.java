@@ -26,8 +26,12 @@ public final class GameOpsCatalog {
     public record Preset(String id, String label, int boardSize, int planeCount,
                          int turnSeconds, boolean hintAllowed, boolean enabled) {}
 
+    /** 闯关关卡行（V005 种子，封闭 1..20；R5：关卡即玩法内容，admin 不编辑）。 */
+    public record CampaignLevel(int seq, int chapter, String label, int boardSize, int planeCount,
+                                int turnSeconds, boolean hintAllowed, String botTier, int rewardCoins) {}
+
     private record Snapshot(List<Venue> venues, List<Venue> open, Map<String, Venue> byKey,
-                            List<Preset> presets) {}
+                            List<Preset> presets, List<CampaignLevel> campaignLevels) {}
 
     private static String key(int capacity, String presetId, String ticketId) {
         return capacity + ":" + presetId + ":" + ticketId;
@@ -36,7 +40,7 @@ public final class GameOpsCatalog {
     private final GameOpsMapper mapper;
     private final long refreshMs;
     private final AtomicLong lastRefreshMs = new AtomicLong(0); // 0 ⇒ 构造后首次 maybeRefresh 必刷
-    private volatile Snapshot snap = new Snapshot(List.of(), List.of(), Map.of(), List.of());
+    private volatile Snapshot snap = new Snapshot(List.of(), List.of(), Map.of(), List.of(), List.of());
 
     public GameOpsCatalog(GameOpsMapper mapper, long refreshMs) {
         this.mapper = mapper;
@@ -66,7 +70,12 @@ public final class GameOpsCatalog {
         this.snap = new Snapshot(venues,
             venues.stream().filter(v -> v.enabled() && presetOn.contains(v.presetId()))
                 .collect(Collectors.toUnmodifiableList()),
-            byKey, presets);
+            byKey, presets,
+            mapper.campaignLevels().stream()
+                .map(r -> new CampaignLevel(r.seq(), r.chapter(), r.label(), r.boardSize(),
+                    r.planeCount(), r.turnSeconds(), r.hintAllowed() != 0, r.botTier(),
+                    r.rewardCoins()))
+                .collect(Collectors.toUnmodifiableList()));
     }
 
     /** 距上次重载 >= refreshMs 才刷（Hub tick 每拍调；返回是否刷了，测试与日志用）。 */
@@ -106,5 +115,16 @@ public final class GameOpsCatalog {
 
     public long refreshMs() {
         return refreshMs;
+    }
+
+    /** 关卡目录（seq 升序，封闭种子 1..20）。 */
+    public List<CampaignLevel> campaignLevels() {
+        return snap.campaignLevels;
+    }
+
+    /** 按 seq 取关卡；不在 1..20 → null（campaign.start 拒绝）。 */
+    public CampaignLevel campaignLevel(int seq) {
+        for (CampaignLevel l : snap.campaignLevels) if (l.seq() == seq) return l;
+        return null;
     }
 }

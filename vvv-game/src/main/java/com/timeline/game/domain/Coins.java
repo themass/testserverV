@@ -38,7 +38,8 @@ public final class Coins {
     public enum CoinReason {
         LOGIN("每日登录"), GAME("完成对局"), TICKET_FEE("门票"), TICKET_WIN("门票胜利"),
         TICKET_REFUND("门票退款"), AD("广告奖励"), SEASON_GRANT("赛季奖励"),
-        CHECKIN("每日打卡");   // 运营层 spec §5.1：入净增封顶（非豁免），ledger reason 列 'checkin'
+        CHECKIN("每日打卡"),   // 运营层 spec §5.1：入净增封顶（非豁免），ledger reason 列 'checkin'
+        CAMPAIGN("闯关奖励");  // 运营层 spec §5.5：豁免净增封顶（一关一次、有 uk，不可刷），reason 'campaign'
 
         public final String label;
 
@@ -69,9 +70,11 @@ public final class Coins {
     /** 明细保留条数；更早的折进余额（DB 侧全量留痕，这里只管内存视图）。 */
     public static final int LEDGER_MAX = 100;
 
-    /** 不受净增上限约束的 reason：退款是还回自己的钱；赛季发币 4 周一次，不是可刷产出。 */
+    /** 不受净增上限约束的 reason：退款是还回自己的钱；赛季发币 4 周一次，不是可刷产出；
+     *  闯关奖励一关一次（ledger uk campaign:{uid}:{seq}），20 关封顶，同样不是可刷产出（§5.5）。 */
     private static boolean netExempt(CoinReason reason) {
-        return reason == CoinReason.TICKET_REFUND || reason == CoinReason.SEASON_GRANT;
+        return reason == CoinReason.TICKET_REFUND || reason == CoinReason.SEASON_GRANT
+            || reason == CoinReason.CAMPAIGN;
     }
 
     // ---------------------------------------------------------------- 纯函数

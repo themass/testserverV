@@ -68,7 +68,19 @@ public final class GameTypes {
     public record TableView(String roomCode, TableKind kind, int capacity,
                             Ruleset.RuleSet rules, int rulesVersion, boolean listed,
                             String hostId, TablePhase phase,
-                            List<SeatView> seats, TableResult lastResult) {}
+                            List<SeatView> seats, TableResult lastResult,
+                            /** 闯关关号（运营层 §5.5，wire additive）；非闯关桌 null（编码时缺省不发） */
+                            Integer campaignSeq) {
+
+        /** 旧十参形态（campaignSeq=null）。 */
+        public TableView(String roomCode, TableKind kind, int capacity,
+                         Ruleset.RuleSet rules, int rulesVersion, boolean listed,
+                         String hostId, TablePhase phase,
+                         List<SeatView> seats, TableResult lastResult) {
+            this(roomCode, kind, capacity, rules, rulesVersion, listed, hostId, phase, seats,
+                lastResult, null);
+        }
+    }
 
     /**
      * 大厅列表条目（evt room.list）：隐私红线——不含 roomCode / playerId / ready。

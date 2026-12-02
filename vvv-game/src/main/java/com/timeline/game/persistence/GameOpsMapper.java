@@ -25,6 +25,14 @@ public interface GameOpsMapper {
         + "FROM game_rule_preset ORDER BY id")
     List<PresetRow> presets();
 
+    /** 闯关关卡目录（V005 种子，封闭 1..20；admin 不编辑——R5 关卡即玩法内容）。 */
+    record CampaignLevelRow(int seq, int chapter, String label, int boardSize, int planeCount,
+                            int turnSeconds, int hintAllowed, String botTier, int rewardCoins) {}
+
+    @Select("SELECT seq, chapter, label, board_size, plane_count, turn_seconds, "
+        + "hint_allowed, bot_tier, reward_coins FROM game_campaign_level ORDER BY seq")
+    List<CampaignLevelRow> campaignLevels();
+
     /** 三元组定位单行（uk_game_venue）；无行返回 null（admin 回 VENUE_NOT_FOUND）。 */
     @Select("SELECT capacity, preset, ticket, label, fee, reward, enabled, sort_order "
         + "FROM game_venue WHERE capacity = #{capacity} AND preset = #{preset} AND ticket = #{ticket}")

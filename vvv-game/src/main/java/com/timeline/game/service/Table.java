@@ -59,21 +59,32 @@ public class Table {
             /** 传给引擎与电脑的随机源（先手、自动摆放、思考时间）；null 走 Math.random（仅缺省路径） */
             DoubleSupplier rng,
             /** 匹配桌的规则档位（计分局档案里记录预设 id）；好友/自定义规则为 null */
-            Ruleset.PresetId preset) {
+            Ruleset.PresetId preset,
+            /** 闯关关号（运营层 §5.5）：非 null = 该桌是 campaign 局（结算走闯关分支）；其余桌 null */
+            Integer campaignSeq) {
 
         public Options(String roomCode, GameTypes.TableKind kind, int capacity,
                        Ruleset.RuleSet rules, long now) {
-            this(roomCode, kind, capacity, rules, now, false, null, null, null, null);
+            this(roomCode, kind, capacity, rules, now, false, null, null, null, null, null);
         }
 
-        Options withListed(boolean v) { return new Options(roomCode, kind, capacity, rules, now, v, tableId, botFactory, rng, preset); }
-        Options withTableId(String v) { return new Options(roomCode, kind, capacity, rules, now, listed, v, botFactory, rng, preset); }
-        Options withKind(GameTypes.TableKind v) { return new Options(roomCode, v, capacity, rules, now, listed, tableId, botFactory, rng, preset); }
-        Options withCapacity(int v) { return new Options(roomCode, kind, v, rules, now, listed, tableId, botFactory, rng, preset); }
-        Options withNow(long v) { return new Options(roomCode, kind, capacity, rules, v, listed, tableId, botFactory, rng, preset); }
-        Options withBotFactory(BiFunction<String, Integer, GameBot> v) { return new Options(roomCode, kind, capacity, rules, now, listed, tableId, v, rng, preset); }
-        Options withRng(DoubleSupplier v) { return new Options(roomCode, kind, capacity, rules, now, listed, tableId, botFactory, v, preset); }
-        Options withPreset(Ruleset.PresetId v) { return new Options(roomCode, kind, capacity, rules, now, listed, tableId, botFactory, rng, v); }
+        /** 旧十参形态（campaignSeq=null）：旧建桌调用点与测试保持不变。 */
+        Options(String roomCode, GameTypes.TableKind kind, int capacity, Ruleset.RuleSet rules,
+                long now, boolean listed, String tableId,
+                BiFunction<String, Integer, GameBot> botFactory, DoubleSupplier rng,
+                Ruleset.PresetId preset) {
+            this(roomCode, kind, capacity, rules, now, listed, tableId, botFactory, rng, preset, null);
+        }
+
+        Options withListed(boolean v) { return new Options(roomCode, kind, capacity, rules, now, v, tableId, botFactory, rng, preset, campaignSeq); }
+        Options withTableId(String v) { return new Options(roomCode, kind, capacity, rules, now, listed, v, botFactory, rng, preset, campaignSeq); }
+        Options withKind(GameTypes.TableKind v) { return new Options(roomCode, v, capacity, rules, now, listed, tableId, botFactory, rng, preset, campaignSeq); }
+        Options withCapacity(int v) { return new Options(roomCode, kind, v, rules, now, listed, tableId, botFactory, rng, preset, campaignSeq); }
+        Options withNow(long v) { return new Options(roomCode, kind, capacity, rules, v, listed, tableId, botFactory, rng, preset, campaignSeq); }
+        Options withBotFactory(BiFunction<String, Integer, GameBot> v) { return new Options(roomCode, kind, capacity, rules, now, listed, tableId, v, rng, preset, campaignSeq); }
+        Options withRng(DoubleSupplier v) { return new Options(roomCode, kind, capacity, rules, now, listed, tableId, botFactory, v, preset, campaignSeq); }
+        Options withPreset(Ruleset.PresetId v) { return new Options(roomCode, kind, capacity, rules, now, listed, tableId, botFactory, rng, v, campaignSeq); }
+        Options withCampaign(Integer v) { return new Options(roomCode, kind, capacity, rules, now, listed, tableId, botFactory, rng, preset, v); }
     }
 
     /** 刚结束那局的计分信息（TS lastGame 直译；Hub 在 gameOver 后立刻读，spec §2）。 */
@@ -122,6 +133,8 @@ public class Table {
     private final String tableId;
     /** 匹配桌的规则档位；好友/自定义规则为 null */
     private final Ruleset.PresetId preset;
+    /** 闯关关号（运营层 §5.5）：非 null = campaign 局（结算走闯关分支）；其余桌 null */
+    private final Integer campaignSeq;
     /** 是否公开到大厅列表；匹配房与练习房恒为 false */
     private boolean listed;
     /** 建桌时刻，列表条目用于排序 */
@@ -147,6 +160,7 @@ public class Table {
         this.rng = opts.rng();
         this.tableId = opts.tableId() != null ? opts.tableId() : randomTableId();
         this.preset = opts.preset();
+        this.campaignSeq = opts.campaignSeq();
         // 只有好友房可以公开
         this.listed = opts.listed() && opts.kind() == GameTypes.TableKind.FRIEND;
         this.createdAt = opts.now();
@@ -173,6 +187,8 @@ public class Table {
     public boolean closed() { return closed; }
     public String tableId() { return tableId; }
     public Ruleset.PresetId preset() { return preset; }
+    /** 闯关关号（null = 非闯关桌）。 */
+    public Integer campaignSeq() { return campaignSeq; }
     /** TS 的 get engine：测试与 Hub 只读取用，不得越过桌子直接驱动生命周期之外的东西。 */
     public Engine engine() { return engine; }
     /** 房间 TTL / admin 快照（运营层 §5.1）：建桌与最近活动时刻、房主、在线真人。 */
@@ -404,7 +420,7 @@ public class Table {
                 : new GameTypes.SeatView(i, s.playerId, s.nickname, s.ready, s.connected, s.bot != null));
         }
         return new GameTypes.TableView(roomCode, kind, capacity, rules, rulesVersion, listed,
-            hostId, phase, seatViews, lastResult);
+            hostId, phase, seatViews, lastResult, campaignSeq);
     }
 
     /**
