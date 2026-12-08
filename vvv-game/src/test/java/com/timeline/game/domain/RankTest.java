@@ -87,6 +87,44 @@ class RankTest {
     }
 
     @Test
+    void 按名次结算两人局第1名胜其余负() {
+        assertEquals(Outcome.WIN, outcomeForRank(1, 2));
+        assertEquals(Outcome.LOSS, outcomeForRank(2, 2));
+    }
+
+    @Test
+    void 按名次结算多人局第1名胜最后名负中间中性() {
+        assertEquals(Outcome.WIN, outcomeForRank(1, 3));
+        assertEquals(Outcome.NEUTRAL, outcomeForRank(2, 3));
+        assertEquals(Outcome.LOSS, outcomeForRank(3, 3));
+        assertEquals(Outcome.NEUTRAL, outcomeForRank(2, 4));
+        assertEquals(Outcome.NEUTRAL, outcomeForRank(3, 4));
+        assertEquals(Outcome.LOSS, outcomeForRank(4, 4));
+    }
+
+    @Test
+    void 并列共享名次取更差结果() {
+        // 并列最后：rank == players → 负
+        assertEquals(Outcome.LOSS, outcomeForRank(4, 4));
+        // 3 人同轮出局共享 rank 3 → 负
+        assertEquals(Outcome.LOSS, outcomeForRank(3, 3));
+    }
+
+    @Test
+    void 中性名次星不动连败不清零mmr按半走() {
+        RankState prev = new RankState(3, 2, INITIAL_MMR, 1);
+        RankApply a = applyOutcome(prev, Outcome.NEUTRAL, INITIAL_MMR);
+        assertEquals(0, a.delta());
+        assertEquals(3, a.state().tier());
+        assertEquals(2, a.state().stars());
+        assertEquals(1, a.state().lossStreak());
+        // 同 MMR 对手 0.5 → Elo 增量 0；高分对手 0.5 → 正增
+        assertEquals(INITIAL_MMR + eloDelta(INITIAL_MMR, INITIAL_MMR, 0.5), a.state().mmr());
+        RankApply b = applyOutcome(prev, Outcome.NEUTRAL, 1400);
+        assertTrue(b.state().mmr() > INITIAL_MMR);
+    }
+
+    @Test
     void elo同分期望半高打低赢分少输分多() {
         assertEquals(0.5, eloExpected(1200, 1200), 1e-9);
         assertTrue(eloDelta(1400, 1200, 1) < 16);

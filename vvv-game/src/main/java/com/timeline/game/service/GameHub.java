@@ -991,7 +991,7 @@ public final class GameHub implements GameCommandSink {
             if (!withBots && view.rank() != null) {
                 sendToPlayer(pid, GameEvt.RANK_CHANGED, null, HubOutbound.rankChangedNode(mapper,
                     d.deltaStar(), view.rank().tier(), view.rank().stars(),
-                    view.rank().lossStreak(), "scoring"));
+                    view.rank().lossStreak(), "scoring", d.outcome()));
             }
             if (d.coinApplied() != 0) {
                 int balance = view.coins() == null ? 0 : view.coins().balance();

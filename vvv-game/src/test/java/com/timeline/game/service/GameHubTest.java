@@ -1241,7 +1241,9 @@ class GameHubTest {
         JsonNode win = last(winnerSid, "rank.changed");
         assertEquals(1, win.path("data").path("delta").asInt());   // 首胜 +1 星
         assertEquals("scoring", win.path("data").path("reason").asText());
+        assertEquals("win", win.path("data").path("outcome").asText());  // 按名次结算：第 1 名胜
         assertEquals(0, last(loserSid, "rank.changed").path("data").path("delta").asInt()); // 列兵垫底保护
+        assertEquals("loss", last(loserSid, "rank.changed").path("data").path("outcome").asText());
         assertEquals(5, last(winnerSid, "coins.now").path("data").path("delta").asInt());
     }
 

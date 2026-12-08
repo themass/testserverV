@@ -14,10 +14,11 @@ public interface GameMatchMapper {
     record MatchRow(String matchId, int seasonNo, String mode, String preset, int capacity,
                     String ticket, long startedAtMs, long endedAtMs, int finished,
                     String closeReason, int humanCount) {}
-    /** recent 列表派生行：match 总账 + 该玩家自己的座位行联查（不另存冗余表）。 */
+    /** recent 列表派生行：match 总账 + 该玩家自己的座位行联查（不另存冗余表）。
+     *  humanCount 供客户端按名次判中性（2026-12-08 按名次结算；win 列保留兼容旧客户端）。 */
     record RecentRow(String matchId, String mode, String preset, int capacity, long startedAtMs,
                      long endedAtMs, int finalRank, int hits, int deltaStar, int win,
-                     int scoring) {}
+                     int scoring, int humanCount) {}
 
     @Insert("INSERT INTO game_match (match_id, season_no, mode, preset, capacity, ticket, "
         + "board_size, plane_count, started_at_ms, human_count, ticket_fee, ticket_reward) "
@@ -58,7 +59,7 @@ public interface GameMatchMapper {
      * ix_game_match_player_user (user_id, match_id) 支撑按人取行。只回 finished=1 的局。
      */
     @Select("SELECT m.match_id, m.mode, m.preset, m.capacity, m.started_at_ms, m.ended_at_ms, "
-        + "p.final_rank, p.hits, p.delta_star, p.win, p.scoring "
+        + "p.final_rank, p.hits, p.delta_star, p.win, p.scoring, m.human_count "
         + "FROM game_match m JOIN game_match_player p ON p.match_id=m.match_id "
         + "WHERE p.user_id=#{userId} AND m.finished=1 "
         + "ORDER BY m.started_at_ms DESC LIMIT #{limit}")

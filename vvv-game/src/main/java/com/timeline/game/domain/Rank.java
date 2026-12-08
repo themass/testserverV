@@ -40,15 +40,28 @@ public final class Rank {
         return 1 / (1 + Math.pow(10, (opponentMmr - mmr) / 400.0));
     }
 
-    /** K=32 的 Elo 增量，四舍五入（JS Math.round 同：half-up toward +∞）。 */
-    public static int eloDelta(int mmr, int opponentMmr, int score) {
+    /** K=32 的 Elo 增量，四舍五入（JS Math.round 同：half-up toward +∞）。0.5 = 多人局中性名次。 */
+    public static int eloDelta(int mmr, int opponentMmr, double score) {
         // JS Math.round 是 half-up toward +∞；Java Math.round 同为 floor(x+0.5)，语义一致
         return (int) Math.round(ELO_K * (score - eloExpected(mmr, opponentMmr)));
     }
 
     // ---------------------------------------------------------------- 升降星
 
-    public enum Outcome { WIN, LOSS }
+    public enum Outcome { WIN, NEUTRAL, LOSS }
+
+    /**
+     * 名次 → 结果（2026-12-08 用户拍板按名次结算，镜像 TS rank.ts outcomeForRank）：
+     * - 2 人局：第 1 名胜、其余负（与旧口径一致）
+     * - ≥3 人局：第 1 名胜、最后名负、中间中性（4 人局第 2 名不为第 1 名陪葬）
+     * - 并列共享名次取更差结果（rank == players 即"最后"，并列最后都算负）
+     * 名次缺失（防御路径）按最后处理。
+     */
+    public static Outcome outcomeForRank(int rank, int players) {
+        if (rank <= 1) return Outcome.WIN;
+        if (players <= 2 || rank >= players) return Outcome.LOSS;
+        return Outcome.NEUTRAL;
+    }
 
     public record RankApply(RankState state, int delta) {}
 
@@ -56,12 +69,18 @@ public final class Rank {
      * 一局计分局的星数结算：
      * - 胜：+1 星；星满晋级、新段 0 星；元帅无上限
      * - 负：−1 星；0 星降一级并落到满星；列兵 0 星不跌（垫底保护）
+     * - 中性（多人局中间名次）：星不动、连败不清零不+1；MMR 按 Elo 0.5 走
+     *   （与全场打平口径，匹配质量连续，不奖励不惩罚）
      * - 晋级局失败不降级：降段只会发生在 0 星时，星数下跌本身永不跨段
      * - 保星局：连败满 3 场的那一败不扣星，计数器随后清零（每 3 连败保一次）
      *
      * MMR 同步按对手 MMR 走 Elo（对手 MMR 由服务端传入）。
      */
     public static RankApply applyOutcome(RankState prev, Outcome outcome, int opponentMmr) {
+        if (outcome == Outcome.NEUTRAL) {
+            return new RankApply(new RankState(prev.tier(), prev.stars(),
+                prev.mmr() + eloDelta(prev.mmr(), opponentMmr, 0.5), prev.lossStreak()), 0);
+        }
         if (outcome == Outcome.WIN) {
             int tier = prev.tier();
             int stars = prev.stars();

@@ -355,6 +355,51 @@ class GameSettlementServiceTest {
         assertNull(seat.eliminatedRound());
     }
 
+    @Test
+    void meleeMiddleRankNeutralFrozenStarsAndNoWinLossCounts() {
+        // 按名次结算（2026-12-08 用户拍板）：4 人 melee——第 1 名胜、第 4 名负、2/3 名中性。
+        svc.recordStart("t3:2", 1, "melee", "standard", 4, "free", 14, 3, START, List.of(10L, 20L, 30L, 40L), 0, 0);
+        GameTypes.GameResult melee = new GameTypes.GameResult(GameTypes.GameOverReason.LAST_STANDING, List.of(
+            new GameTypes.RankEntry("10", 1, null, 12),
+            new GameTypes.RankEntry("20", 2, 5, 8),
+            new GameTypes.RankEntry("30", 3, 6, 6),
+            new GameTypes.RankEntry("40", 4, 7, 3)));
+        GameSettlementService.SettleOutcome out =
+            svc.settle(ctx("t3:2", GameTypes.TableKind.MATCH, null, false, List.of(10L, 20L, 30L, 40L), melee));
+        assertTrue(out.claimed());
+
+        GameProgressMapper.ProgressRow w = progressMapper.progress(10L);
+        assertEquals(1, w.stars());
+        assertEquals(1, w.wins());
+        assertEquals(0, w.losses());
+        assertEquals(1, w.streak());
+
+        // 中性名次：星不动、胜负都不加、连胜不清零、连败不 +1；MMR 按 Elo 0.5 走。
+        // 对手均值 = (1200+1200+1200)/3 = 1200 → 0.5 增量 0。
+        GameProgressMapper.ProgressRow n2 = progressMapper.progress(20L);
+        assertEquals(0, n2.stars());
+        assertEquals(0, n2.wins());
+        assertEquals(0, n2.losses());
+        assertEquals(0, n2.streak());
+        assertEquals(0, n2.lossStreak());
+        assertEquals(1200, n2.mmr());
+        assertEquals(1, n2.scoringGames()); // 计分局计数照加
+
+        GameProgressMapper.ProgressRow l = progressMapper.progress(40L);
+        assertEquals(0, l.stars());        // 列兵 0 星不跌
+        assertEquals(0, l.wins());
+        assertEquals(1, l.losses());
+        assertEquals(1, l.lossStreak());
+
+        // deltas：胜 +1、中性 0、负 0（列兵垫底保护）。
+        java.util.Map<Long, Integer> byUser = new java.util.HashMap<>();
+        for (var d : out.deltas()) byUser.put(d.userId(), d.deltaStar());
+        assertEquals(1, byUser.get(10L));
+        assertEquals(0, byUser.get(20L));
+        assertEquals(0, byUser.get(30L));
+        assertEquals(0, byUser.get(40L));
+    }
+
     // ---------------------------------------------------------------- 门票
 
     @Test

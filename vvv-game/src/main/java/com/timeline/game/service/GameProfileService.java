@@ -185,14 +185,16 @@ public final class GameProfileService {
         return List.copyOf(out);
     }
 
+    /** humanCount = 本局真人数（2026-12-08 按名次结算：客户端据此判中间名次中性；win 列保留兼容旧客户端）。 */
     public record MatchBrief(String matchId, String mode, String preset, int capacity, long startedAtMs,
-                             long endedAtMs, int finalRank, int hits, int deltaStar, int win, int scoring) {}
+                             long endedAtMs, int finalRank, int hits, int deltaStar, int win, int scoring,
+                             int humanCount) {}
 
     public List<MatchBrief> recentMatches(long userId, int limit) {
         List<MatchBrief> out = new ArrayList<>();
         for (var m : matches.recentByUser(userId, Math.min(limit, 50))) {
             out.add(new MatchBrief(m.matchId(), m.mode(), m.preset(), m.capacity(), m.startedAtMs(), m.endedAtMs(),
-                m.finalRank(), m.hits(), m.deltaStar(), m.win(), m.scoring()));
+                m.finalRank(), m.hits(), m.deltaStar(), m.win(), m.scoring(), m.humanCount()));
         }
         return List.copyOf(out);
     }

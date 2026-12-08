@@ -100,8 +100,9 @@ public final class GameSettlementService {
         }
     }
 
-    /** 单个真人的结算摘要（Hub 推送 profile/rankChanged/coinsChanged 的数据源）。 */
-    public record PlayerDelta(long userId, int deltaStar, int coinApplied, boolean coinCapped) {}
+    /** 单个真人的结算摘要（Hub 推送 profile/rankChanged/coinsChanged 的数据源）。
+     *  outcome = 按名次结算结果（win/neutral/loss，2026-12-08）；人机局给 loss 占位（推送侧不消费）。 */
+    public record PlayerDelta(long userId, int deltaStar, int coinApplied, boolean coinCapped, String outcome) {}
 
     /** 逐发炮弹（game_shot 一行的原料）：电脑发炮 byUser=null；result 用 wire 小写词 miss/body/head。 */
     public record ShotRecord(Long byUser, Long targetUser, int row, int col,
@@ -190,7 +191,10 @@ public final class GameSettlementService {
             int rank = entry == null ? Integer.MAX_VALUE : entry.rank();
             Integer eliminatedRound = entry == null ? null : entry.eliminatedRound();
             int hits = entry == null ? 0 : entry.hits();
+            // 按名次结算（2026-12-08 用户拍板）：计分段第 1 名胜、最后名负、中间中性；
+            // 人机/练习局不在此口径（胜负列仍按 rank==1，段位全冻结）。
             boolean win = rank == 1;
+            Rank.Outcome outcome = Rank.outcomeForRank(rank, humans.size());
 
             int deltaStar;
             int mmrAfter;
@@ -198,7 +202,7 @@ public final class GameSettlementService {
             if (scoring) {
                 Rank.RankApply apply = Rank.applyOutcome(
                     new Rank.RankState(p.tier(), p.stars(), p.mmr(), p.lossStreak()),
-                    win ? Rank.Outcome.WIN : Rank.Outcome.LOSS, opponentMmr[i]);
+                    outcome, opponentMmr[i]);
                 deltaStar = apply.delta();
                 mmrAfter = apply.state().mmr();
                 int bestTier = p.bestTier(), bestStars = p.bestStars();
@@ -208,11 +212,16 @@ public final class GameSettlementService {
                     bestTier = apply.state().tier();
                     bestStars = apply.state().stars();
                 }
+                // 中性名次：胜负计数都不加，连胜不清零（与"不奖不罚"同口径）。
+                int winsDelta = outcome == Rank.Outcome.WIN ? 1 : 0;
+                int lossesDelta = outcome == Rank.Outcome.LOSS ? 1 : 0;
+                int streakAfter = outcome == Rank.Outcome.WIN ? p.streak() + 1
+                    : outcome == Rank.Outcome.LOSS ? 0 : p.streak();
                 progressMapper.updateProgress(uid,
                     apply.state().tier(), apply.state().stars(), mmrAfter, apply.state().lossStreak(),
-                    p.wins() + (win ? 1 : 0), p.losses() + (win ? 0 : 1), p.totalHits() + hits,
+                    p.wins() + winsDelta, p.losses() + lossesDelta, p.totalHits() + hits,
                     bestTier, bestStars,
-                    win ? p.streak() + 1 : 0, p.scoringGames() + 1);
+                    streakAfter, p.scoringGames() + 1);
             } else {
                 // 人机/练习局：星与 MMR 全冻结（spec §6.2）。战绩口径以 TS 为准（profile.ts
                 // record() 185-200 行）：totalHits 每局都进，wins/losses/streak/scoringGames
@@ -267,7 +276,7 @@ public final class GameSettlementService {
 
             matchPlayerMapper.updateResult(ctx.gameId(), uid, rank == Integer.MAX_VALUE ? null : rank,
                 eliminatedRound, hits, win ? 1 : 0, deltaStar, p.mmr(), mmrAfter, scoring ? 1 : 0);
-            deltas.add(new PlayerDelta(uid, deltaStar, coinApplied, coinCapped));
+            deltas.add(new PlayerDelta(uid, deltaStar, coinApplied, coinCapped, outcome.name().toLowerCase()));
         }
 
         matchMapper.markClosed(ctx.gameId(), "finished", ctx.nowMs(),

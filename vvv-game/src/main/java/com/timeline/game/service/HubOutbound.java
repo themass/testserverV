@@ -220,6 +220,12 @@ public final class HubOutbound {
 
     public static ObjectNode rankChangedNode(ObjectMapper mapper, int delta,
                                              int tier, int stars, int lossStreak, String reason) {
+        return rankChangedNode(mapper, delta, tier, stars, lossStreak, reason, null);
+    }
+
+    /** outcome = 按名次结算结果（win/neutral/loss，2026-12-08）；null 不下发（赛季重置等旧口径）。 */
+    public static ObjectNode rankChangedNode(ObjectMapper mapper, int delta,
+                                             int tier, int stars, int lossStreak, String reason, String outcome) {
         ObjectNode node = mapper.createObjectNode();
         node.put("delta", delta);
         ObjectNode rank = node.putObject("rank");
@@ -227,6 +233,7 @@ public final class HubOutbound {
         rank.put("stars", stars);
         rank.put("lossStreak", lossStreak);
         node.put("reason", reason);
+        if (outcome != null) node.put("outcome", outcome);
         return node;
     }
 
