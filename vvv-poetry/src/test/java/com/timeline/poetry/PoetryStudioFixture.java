@@ -52,6 +52,7 @@ final class PoetryStudioFixture {
     static final String REVIEWER = "Zhang Wei";
     static final String ROLE = "HISTORICAL_REVIEWER";
 
+    final JdbcDataSource ds;
     final JdbcTemplate jdbc;
     final ScriptedAudit audit;
     final ObjectMapper json = new ObjectMapper();
@@ -77,9 +78,13 @@ final class PoetryStudioFixture {
         script(ds, "db/poetry/V002__draft_seed.sql", true);
         script(ds, "db/poetry/V003__integrity.sql", false);
         script(ds, "db/poetry/V004__chunwang_context_draft.sql", true);
+        // V006 建 poetry_asset/poetry_script/poetry_script_asset：audit_integrity_checks.sql 里有
+        // 引用这三张表的核查项，缺了整套核查就跑不起来（见 realAuditIsCleanAfterALocatorRewrite）。
+        script(ds, "db/poetry/V006__media_and_script.sql", false);
         script(ds, "db/poetry/V007__agent_domain_audit.sql", false);
         script(ds, "db/poetry-test/V008_h2_equivalent.sql", false);
         script(ds, "db/poetry/V009__studio_governance.sql", false);
+        this.ds = ds;
         jdbc = new JdbcTemplate(ds);
 
         Configuration config = new Configuration(new Environment("test", new JdbcTransactionFactory(), ds));

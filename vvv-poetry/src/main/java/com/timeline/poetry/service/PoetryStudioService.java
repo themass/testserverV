@@ -278,10 +278,12 @@ public class PoetryStudioService {
         // 那次核验针对的是旧出处，新出处没人看过。所以把它降回 PENDING，等人工重新核验。
         // 不降级的话，学生端读到的是"已核验"的来源配着没人核验过的 locator（审查 A-06）。
         boolean demoted = locatorChanged && mapper.demoteSourceToPending(sourceId) > 0;
-        if (locatorChanged) {
-            mapper.appendLocatorChangeReviewLog(sourceId, reviewer,
-                "locator 改写，来源核验失效，已降回 PENDING；previous_locator=" + (previous == null ? "" : previous));
-        }
+        // 这里**不**往 poetry_review_log 追加行：那张表装的是评审结论，取值受核查项
+        // C7_invalid_review_decision 约束（V009 注释亦明写「locator 的写入不进 poetry_review_log」）。
+        // 曾经在这里追加过一行 decision='LOCATOR_CHANGED'，核查项不认识它——于是每次改引文都把整库
+        // 判脏，此后所有 publish 被回滚，而接口只兜成 errno 10000，原因读不到（2026-12-09 线上实测）。
+        // 「谁在何时把哪条 locator 改成了什么」由下面的 poetry_studio_check_log 记录，降级本身在
+        // 响应的 source_demoted 里，来源状态本身就在 poetry_source.verification_status 里。
         String logNote = (note == null ? "" : note + " | ") + "previous_locator=" + (previous == null ? "" : previous);
         long id = log("SET_LOCATOR", sourceId, claimId, null, locator, keptExcerpt, null, reviewer, body.reviewerRole(), logNote);
 

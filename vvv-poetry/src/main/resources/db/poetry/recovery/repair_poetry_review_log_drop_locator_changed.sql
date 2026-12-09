@@ -1,0 +1,61 @@
+-- recovery 修复件：删掉 poetry_review_log 里由缺陷写入的 decision='LOCATOR_CHANGED' 行（2026-12-09）。
+-- 只写文件，由操作者在已备份的目标库上手工执行；不要用 `mysql --force`。
+--
+-- ===== 为什么 =====
+-- PoetryStudioService.setLocator 在改引文 locator 时，除了写 poetry_studio_check_log，还往
+-- poetry_review_log 追加了一行 decision='LOCATOR_CHANGED'。核查项
+-- C7_invalid_review_decision（audit_integrity_checks.sql:216）只认七个评审结论
+-- （SUBMITTED/CHANGES_REQUESTED/APPROVED/REJECTED/PUBLISHED/RETRACTED/REOPENED），
+-- 不认这个词，于是这行把整库判脏。发布前置与发布后都要跑这套核查，
+-- 所以此后**每一次** publish 都被回滚——接口只兜成 errno 10000「System error」，
+-- 原因读不到，只能在服务日志里看到：
+--   write left the library unverified, rolling back: [C7_invalid_review_decision=1]
+-- 2026-12-09 12:37 应用机（mysql.sspacee.com:6666/vpn）线上实测，触发点是一次 Studio 改引文
+-- （source-quantangshi-225 / claim-t300-209-author）。当天 12:32 的《月夜》发布发生在这行出现之前，
+-- 因此那一行上线成功，掩盖了故障。
+--
+-- 代码侧已修（同一批提交）：setLocator 不再写 poetry_review_log，PoetryStudioMapper 里那条
+-- INSERT 一并删除，没有其它调用方。回归测试 PoetryStudioWriteTest#realAuditIsCleanAfterALocatorRewrite
+-- 跑**真的** AuditRunner（真读 audit_integrity_checks.sql，不是测试桩），钉住「改引文之后核查项仍干净」。
+--
+-- ===== 本文件改什么，不改什么 =====
+-- 改：删除 poetry_review_log 中 decision='LOCATOR_CHANGED' 的行（线上实测恰 1 行：id=164，
+--   subject_table='poetry_source'，subject_id='source-quantangshi-225'，reviewer='themass'，
+--   created_at='2026-12-09 12:37:39'）。幂等：再跑一次删 0 行。
+-- 不改：其它任何行、任何表、任何状态。
+--
+-- ===== 这与 V003「poetry_review_log 只追加、永不 UPDATE/DELETE」矛盾吗 =====
+-- 这条规则约束的是评审结论的轨迹：结论不能被改写或抹掉，新结论是新行。
+-- 本行不是一次评审结论——它是缺陷写错表的副产品。V009 注释本身明写
+-- 「locator 的写入不进 poetry_review_log」，并指定 poetry_studio_check_log 才是
+-- 「谁在何时把某条引用的 locator 改成了什么」的唯一记录。该记录在线上已在册
+-- （poetry_studio_check_log id=2，action=SET_LOCATOR，同一 reviewer、同一时间、
+-- note 里带 previous_locator 与逐字出处），来源降级本身也在 poetry_source.verification_status
+-- 与响应的 source_demoted 里。所以删掉这行不丢任何信息，只移除一处写错位置的数据。
+-- 与其留下它、再把这个词塞进评审结论词表（那会让 /review/log/{type} 也接受一个
+-- 不是评审结论的取值），不如把它从错误的表里去掉。
+--
+-- ===== 执行前（先备份：mysqldump 这三张表）=====
+-- SELECT id, subject_table, subject_id, decision, reviewer, created_at FROM poetry_review_log
+--  WHERE decision = 'LOCATOR_CHANGED';                       -- 期望：线上 1 行（id=164）
+-- SELECT COUNT(*) FROM poetry_review_log;                     -- 记下总数，删后应为 总数-1
+-- SELECT id, action, source_id, claim_id, reviewer, created_at FROM poetry_studio_check_log
+--  WHERE action = 'SET_LOCATOR' ORDER BY id;                  -- 期望：同一件事在册（不丢）
+--
+-- ===== 执行 =====
+DELETE FROM poetry_review_log WHERE decision = 'LOCATOR_CHANGED';
+--
+-- ===== 执行后 =====
+-- SELECT COUNT(*) FROM poetry_review_log
+--  WHERE decision NOT IN ('SUBMITTED','CHANGES_REQUESTED','APPROVED','REJECTED',
+--                         'PUBLISHED','RETRACTED','REOPENED');        -- 期望 0
+-- 整套核查应全部为零：db/poetry/audit_integrity_checks.sql（AuditRunner 跑的就是这条）。
+--
+-- ===== 回滚（如确需把这行放回去）=====
+-- INSERT INTO poetry_review_log (subject_table, subject_id, subject_revision, decision, reviewer, note)
+-- VALUES ('poetry_source', 'source-quantangshi-225', 1, 'LOCATOR_CHANGED', 'themass',
+--         'locator 改写，来源核验失效，已降回 PENDING；previous_locator=<原 locator>');
+-- 注意：放回去等于让整库重新变脏，每次 publish 又被回滚。要回滚请先确认这一点。
+--
+-- ===== 执行记录 =====
+-- （待操作者填写：时间、库、删除行数）

@@ -97,6 +97,37 @@ class PoetryStudioWriteTest {
         assertEquals(0, count("SELECT COUNT(*) FROM poetry_studio_check_log"));
     }
 
+    // -------------------------------------------------- 真审计：写进去的值必须被核查项认识
+
+    /**
+     * 改一处引文 locator 之后，整套核查项必须仍然干净。
+     *
+     * 这不是假想：线上跑过一次 Studio 改引文，之后**每一次**发布都被回滚，接口只兜成
+     * errno 10000，原因只能在 nohup.out 里看到（2026-12-09 应用机实测：
+     * `write left the library unverified, rolling back: [C7_invalid_review_decision=1]`）。
+     * 起因是 setLocator 顺手往 poetry_review_log 写了一个核查项不认识的 decision——
+     * 而 V009 早就写明「locator 的写入不进 poetry_review_log」，Studio 那一行
+     * `poetry_studio_check_log`（action=SET_LOCATOR，note 带 previous_locator）才是设计好的记录。
+     *
+     * 这里跑的是**真的** AuditRunner（真读 audit_integrity_checks.sql），不是 fx.audit 那个桩：
+     * 桩只认调用方喂给它的结果，永远查不出「代码自己写的值核查项不认识」这一类漂移。
+     */
+    @Test void realAuditIsCleanAfterALocatorRewrite() throws Exception {
+        AuditRunner real = new AuditRunner(fx.ds);
+        AuditRunner.Result before = real.run();
+        assertEquals(List.of(), before.nonZero(), "夹具基线本身就不干净，后面的断言就不成立");
+        assertTrue(before.totalChecks() > 100, "真审计没跑起来（只数到 " + before.totalChecks() + " 项）");
+
+        JsonNode r = http.send(http.studioPut(LOCATOR_PATH, map("locator", "《资治通鉴》卷二百一十八",
+            "evidence_excerpt", "摘录原文", "reviewer", "Zhang Wei", "reviewer_role", ROLE(),
+            "note", "对照影印本")), 200);
+        assertEquals("OK", r.path("status").asText());
+
+        AuditRunner.Result after = real.run();
+        assertEquals(List.of(), after.nonZero(),
+            "改引文之后核查项变脏——此后每次 publish 都会被回滚，而且失败原因接口读不到");
+    }
+
     // ------------------------------------------------------------------ locator
 
     @Test void locatorIsUpdatedAuditedAndTheSourceStatusIsUntouched() throws Exception {
