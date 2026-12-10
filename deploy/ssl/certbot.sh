@@ -6,7 +6,10 @@
 #      api.ok123find.top 与 file.ok123find.top 是旧名；api.sspacee.com 是 Java 后端的新名
 #      （与旧名同一路由别名）；poetry.sspacee.com 是唐诗 PWA，2026-11-24 定案**也在网关上**
 #      （deploy/nginx/poetry-gateway.conf），所以它进这张 SAN，不再用
-#      certbot-poetry-sspacee.sh 每域一张那一套（那个脚本留着只服务「改回应用机」的备选）。
+#      certbot-poetry-sspacee.sh 每域一张那一套（那个脚本留着只服务「改回应用机」的备选）；
+#      studio.sspacee.com 是唐诗「老师端」= Poetry Studio 审阅台（2026-11-26 定案单独域名，
+#      deploy/nginx/studio.sspacee.conf）——**它的 A 记录还没有**（实测 dig 空），
+#      加完 DNS 再跑本脚本，否则整张证书申请失败，连现有四个名一起签不下来。
 #      ⚠ 现网这张证书的 SAN 比本脚本还多两个名：api.ok124find.top（实测 200，仍活着）、
 #      book.ok123find.top（实测 404）。没查清是否还有客户端在用之前，**别用本脚本重签**——
 #      重签会让那两个名静默失效。查清后要么补进 DOMAINS，要么有意识地接受失效。
@@ -17,7 +20,7 @@
 set -euo pipefail
 
 EMAIL="${1:?用法: $0 你的邮箱}"
-DOMAINS=(api.ok123find.top file.ok123find.top api.sspacee.com poetry.sspacee.com)
+DOMAINS=(api.ok123find.top file.ok123find.top api.sspacee.com poetry.sspacee.com studio.sspacee.com)
 WEBROOT=/var/www/letsencrypt
 SSL_DIR=/etc/nginx/ssl
 LIVE_DIR="/etc/letsencrypt/live/${DOMAINS[0]}"

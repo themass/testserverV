@@ -11,6 +11,8 @@
 | `deploy/nginx/poetry-routes-sspacee.conf` | `/root/local/nginx-1.24.0/conf/server/poetry-routes-sspacee.conf`（应用机）——**备选，未上线** |
 | `deploy/nginx/poetry-gateway.conf` | `/etc/nginx/conf.d/poetry-gateway.conf`（网关）——**2026-11-24 定案走这套** |
 | `deploy/nginx/snippets-poetry-routes.conf` | `/etc/nginx/snippets/poetry-routes.conf`（网关） |
+| `deploy/nginx/studio.sspacee.conf` | `/etc/nginx/conf.d/studio.sspacee.conf`（网关）——**老师端（Studio 审阅台），2026-11-26 定案，未上线** |
+| `deploy/nginx/snippets-studio-routes.conf` | `/etc/nginx/snippets/studio-routes.conf`（网关）——上游是 agent-bff `:8100`，**不是 jar** |
 
 上游 `vpn_server`、`chat_server`、`chat_server1`、`fetchurl_server`、`book_server` 仍在 `nginx.conf` 的 `http {}` 里定义，这里不重复。
 
@@ -120,14 +122,16 @@ upstream companion_server { server 104.160.191.87:8081 max_fails=3 fail_timeout=
 | `api.sspacee.com` | **Java 后端唯一新名**（poetry/student/game/roles 全部 `/vvv/api/**`，路径形状与旧名完全一致） | 网关 `8.217.122.83` | 网关 nginx（与 `api.ok123find.top` 同一 vhost、同一 SAN 证书） |
 | `api.ok123find.top` | 同一个后端的老名，**不动**（已装 App 的用户继续用） | 网关 `8.217.122.83` | 网关 nginx |
 | `poetry.sspacee.com` | **唐诗学生端 PWA + 同源 API**（`/api/student/v1/**`、`/api/poetry/v1/**`，以后 `/agent/v1/**`）——前端零改动、不涉及跨域 | 网关 `8.217.122.83` | 网关 nginx（`poetry-gateway.conf`） |
+| `studio.sspacee.com` | **唐诗老师端 = Poetry Studio 审阅台**（人工审阅/发布 SPA → agent-bff :8100） | 网关 `8.217.122.83`（**待加 A 记录**） | 网关 nginx（`studio.sspacee.conf`，未放） |
 | `file.ok123find.top` | 文件下载（`/file/`、`/image/`、`/soft`） | 网关 `8.217.122.83` | 网关 nginx |
 
 已放弃/暂缓的域名（不再进方案）：
 
 - `api-poetry.sspacee.com` —— 取消。单一 api 域下它是冗余的第二入口，只增加证书与排查面。
-- `agent-poetry.sspacee.com` —— **取消（不是暂缓）**。`agent-bff :8100` 今天没有进程只是表层原因；
-  真正的原因是内容生产 agent 不该有公网入口（写边界见 `docs/poetry/architecture.md`），
-  远端使用走 SSH 隧道。详见 `docs/poetry/agents.md`。
+- `agent-poetry.sspacee.com` —— **取消，且未被 2026-11-26 的定案复活**（要用的名字是
+  `studio.sspacee.com`，不是这个）。名字作废的理由仍在：不给内容生产进程一个「agent」字样
+  的模糊入口。2026-11-26 用户拍板的是**审阅台**要一个自己的域名，边界四条（DNS→SAN→来源
+  白名单→bff 只绑 127.0.0.1）见 `docs/poetry/agents.md`；在那四条落地前，仍走 SSH 隧道。
 - `sspcee.com` —— **未注册**（whois `No match for domain "SSPCEE.COM"`，无 NS）。你的域是
   `sspacee.com`（dnspod：`f1g1ns1/2.dnspod.net`）。若确实想要 sspcee 那个拼法，先注册再规划。
 
@@ -142,7 +146,7 @@ upstream companion_server { server 104.160.191.87:8081 max_fails=3 fail_timeout=
 **没有** poetry 路由（实测 404，那是简历产品的 vhost，JC 的 agent 内嵌在它自己的 API 进程里），
 不要拿它验唐诗 API。
 
-## 步骤（两条独立线，可分别做）
+## 步骤（三条独立线，可分别做）
 
 **A. Java 新名 `api.sspacee.com`（在网关 8.217.122.83 上）**
 
@@ -177,7 +181,34 @@ DNS 已完成（A → `8.217.122.83`）。剩下的顺序（每一步都不需�
    - `curl -s https://api.sspacee.com/vvv/api/student/v1/config` → 与旧名同名路径逐字节一致
    - 讲诗 agent（`/agent/v1/**`）**今天没有进程**：那段 location 是注释状态，起进程时再放开
      （上游、鉴权两个坑写在那段注释里）。agent 全家族盘点与入口定案见
-     [`docs/poetry/agents.md`](../docs/poetry/agents.md)——内容生产 agent 永久不给公网入口。
+     [`docs/poetry/agents.md`](../docs/poetry/agents.md)——三个 agent 进程（worker/domain-mcp/
+     deerflow-gateway）永久无公网入口；只有 BFF 有一个带白名单的域名（C 线）。
+
+**C. 老师端（Poetry Studio 审阅台）`studio.sspacee.com`（2026-11-26 定案，未上线）**
+
+顺序不能换：DNS → 起进程 → 填白名单 → 证书 → vhost。任何一步缺了就继续用 SSH 隧道
+（`ssh -L 8100:127.0.0.1:8100 <应用机>`），别先放 vhost。
+
+1. DNS：加 A 记录 `studio.sspacee.com` → `8.217.122.83`（2026-11-26 实测**还没有**）。
+2. 起进程（应用机）：按 `content-agent/deploy/compose.yaml` 起 `agent-bff` + `poetry-domain-mcp`
+   ——**别拆到第三台**（domain-mcp 是唯一 Java 出入口）。BFF 只绑 `127.0.0.1:8100`；
+   `poetry.agentInternalToken` 在服务器 yml 里配好，否则 BFF 起来也是每请求 403。
+3. **填来源白名单**：`snippets-studio-routes.conf` 里那个 `deny all;` 是有意生效的，
+   把审阅人出口 IP 的 `allow` 行取消注释再放文件。不填 = 这个域名谁都进不去（含你）。
+4. 证书：`bash deploy/ssl/certbot.sh 你的邮箱`（`DOMAINS` 已加 `studio.sspacee.com`）。
+   ⚠ 同样先看清「证书 SAN 实况」——现网多出的 `api.ok124find` / `book.ok123find` 必须带上。
+5. 放文件：`studio.sspacee.conf`、`snippets-studio-routes.conf`；并在 `nginx.conf` 的
+   `http {}` 里加上游（upstream 不能写进 snippet，否则 `-t` 失败）：
+   `upstream studio_bff_server { server <应用机内网地址>:8100 max_fails=3 fail_timeout=10s; keepalive 8; }`
+   ——**填内网地址，不填公网地址**（填公网会把这条内网依赖绕出去再绕回来）。
+6. 前端产物：`content-agent/frontend` 构建时 `VITE_AGENT_BFF_URL` 留空或构成本域相对路径，
+   产物落 `/home/file/poetry-studio/current/dist`（与学生的 `/home/file/poetry` 分开）。
+7. `nginx -t && systemctl reload nginx`，验证：
+   - 白名单内：`curl -s https://studio.sspacee.com/api/poetry/v1/agent/auth/me` → 401 `AUTH_REQUIRED`
+     （401 是对的：通路在、没登录）；白名单外同一路径 → **403**（来源限制生效）。
+   - `curl -s https://studio.sspacee.com/api/poetry/v1/coverage` → **404**（这个 vhost 故意不接
+     学生读接口，少一个写侧旁路）。
+   - 端到端鉴权要拿真账号跑一次 `auth/login`；拿假 token 得到的响应区分不出「拒了」和「没这个接口」。
 
 ## 前端上线要求（构建与目录约定）
 
