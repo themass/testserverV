@@ -31,14 +31,17 @@ public class ChatDevctoHandler extends BaseChatHandleProxy {
     public static String apiKey = "Bearer sk";
     public static String apiKey2 = Secrets.get("devcto.apiKey2");
     public static String apiKey1 = Secrets.get("devcto.apiKey1");
-    //t>=3&&t<5
+    // 2026-12-11 下线：gpt-4o-mini 在 api.agicto.cn 上实测 4 天 14 次 SocketTimeoutException
+    // （OkHttp 25s 读超时，约占本 handler 调用的 15.6%），流量统一交给
+    // ChatDevctoDeepSeekHandler（同域名，deepseek-flash，同期 126 次 0 超时）。
+    // support=false 让随机路由不再选中它；supportsStream=false 让它退出流式候选。
   @Override
   public boolean support(Integer t) {
-        return  t<3;
+        return  false;
   }
     @Override
     public boolean supportsStream() {
-        return true;
+        return false;
     }
 
     @Override

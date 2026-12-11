@@ -32,9 +32,11 @@ public class    ChatDevctoDeepSeekHandler extends BaseChatHandleProxy {
     public static String apiKey2 = Secrets.get("devcto_deepseek.apiKey2");
     public static String apiKey1 = Secrets.get("devcto_deepseek.apiKey1");
     ;
+  // 2026-12-11 起接管 ChatDevctoHandler(gpt-4o-mini) 下线后的 0-2 号随机位：
+  // 0-6 全部走本 handler（api.agicto.cn / deepseek-flash）。
   @Override
   public boolean support(Integer t) {
-        return  t<=6 && t>=3;
+        return  t<=6;
   }
     @Override
     public boolean supportsStream() {
