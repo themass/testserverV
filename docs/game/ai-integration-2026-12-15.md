@@ -76,3 +76,8 @@ Per the requested workflow, no unit tests, type checks, builds, or CI-gating run
 - This aligns the Java report shape more closely with the TypeScript benchmark and makes outlier behavior visible.
 - Source commit: `c03eb59`.
 - Still not executed; no claims about measured difficulty ordering are made before the feature-freeze benchmark.
+
+## 2026-12-16 — Elite local probability heatmap
+- Split Rookie and Elite decision paths. Elite now scores unshot cells by votes across candidate plane placements consistent with the strongest unresolved public body evidence; it no longer simply picks a candidate head.
+- Kept the implementation within `PublicAiBrain`'s public-observation input boundary. Added a dedicated Java regression-test source for deterministic, legal, non-repeating Elite decisions.
+- No tests, typechecks, builds or CI were run during this development increment, per the continuous-development/final-freeze policy. TS/Dart/Java parity remains pending final freeze.
