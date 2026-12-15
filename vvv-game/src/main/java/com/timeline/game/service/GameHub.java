@@ -425,13 +425,17 @@ public final class GameHub implements GameCommandSink {
             case PRACTICE_CREATE -> {
                 Ruleset.PresetId preset = preset(data.get("preset"));
                 if (preset == null) { error(session, in.seq(), GameErrorCode.BAD_SHAPE, "preset 缺失"); return; }
+                PublicAiBrain.Difficulty aiDifficulty = aiDifficulty(data.get("aiDifficulty"));
+                if (data.has("aiDifficulty") && !data.get("aiDifficulty").isNull() && aiDifficulty == null) {
+                    error(session, in.seq(), GameErrorCode.BAD_SHAPE, "aiDifficulty 无效"); return;
+                }
                 int capacity = data.path("capacity").isInt() && data.get("capacity").asInt() >= 2
                     && data.get("capacity").asInt() <= 4 ? data.get("capacity").asInt() : 2;
                 if (!leaveCurrent(session, false)) return;
                 dropRoomSub(session.clientId);
                 Table practice = newTable(GameTypes.TableKind.PRACTICE, capacity,
-                    Ruleset.PRESETS.get(preset), false, preset);
-                // 练习桌（spec §20.4）：自己一个真人 + capacity−1 个电脑，难度取档位预设
+                    Ruleset.PRESETS.get(preset), false, preset, null, aiDifficulty);
+                // 规则 preset 与 AI tier 独立；未指定 AI tier 时保留历史默认映射。
                 joinTable(practice, List.of(playerId), capacity - 1, preset);
             }
             case RANK_LIST -> {
@@ -718,22 +722,25 @@ public final class GameHub implements GameCommandSink {
 
     private Table newTable(GameTypes.TableKind kind, int capacity, Ruleset.RuleSet rules,
                            boolean listed, Ruleset.PresetId preset) {
-        return newTable(kind, capacity, rules, listed, preset, null);
+        return newTable(kind, capacity, rules, listed, preset, null, null);
     }
 
     /** 闯关桌版（运营层 §5.5）：campaignSeq 非 null 折进 Table.Options，结算走闯关分支。 */
     private Table newTable(GameTypes.TableKind kind, int capacity, Ruleset.RuleSet rules,
                            boolean listed, Ruleset.PresetId preset, Integer campaignSeq) {
+        return newTable(kind, capacity, rules, listed, preset, campaignSeq, null);
+    }
+
+    /** Practice may override AI tier independently from its map/rules preset. */
+    private Table newTable(GameTypes.TableKind kind, int capacity, Ruleset.RuleSet rules,
+                           boolean listed, Ruleset.PresetId preset, Integer campaignSeq,
+                           PublicAiBrain.Difficulty configuredAiDifficulty) {
         String roomCode = uniqueRoomCode();
         AtomicInteger botSeq = new AtomicInteger();
         BiFunction<String, Integer, GameBot> botFactory = (difficulty, index) -> {
             Ruleset.PresetId presetId = Ruleset.PresetId.valueOf(difficulty);
-            PublicAiBrain.Difficulty aiDifficulty = switch (presetId) {
-                case BEGINNER -> PublicAiBrain.Difficulty.ROOKIE;
-                case STANDARD -> PublicAiBrain.Difficulty.ELITE;
-                case ADVANCED -> PublicAiBrain.Difficulty.ACE;
-                case EXPERT -> PublicAiBrain.Difficulty.OVERLORD;
-            };
+            PublicAiBrain.Difficulty aiDifficulty = configuredAiDifficulty != null
+                ? configuredAiDifficulty : defaultAiDifficulty(presetId);
             return new BotPlayer(
                 Table.BOT_ID_PREFIX + roomCode + ":" + index + ":" + botSeq.incrementAndGet(),
                 presetId, aiDifficulty, rng);
@@ -1414,6 +1421,25 @@ public final class GameHub implements GameCommandSink {
     }
 
     /** 档位名解析：wire 上小写（"standard"），枚举大写；非法返回 null。 */
+    private static PublicAiBrain.Difficulty aiDifficulty(JsonNode node) {
+        if (node == null || node.isNull()) return null;
+        if (!node.isTextual()) return null;
+        try {
+            return PublicAiBrain.Difficulty.valueOf(node.textValue().trim().toUpperCase());
+        } catch (IllegalArgumentException ex) {
+            return null;
+        }
+    }
+
+    private static PublicAiBrain.Difficulty defaultAiDifficulty(Ruleset.PresetId preset) {
+        return switch (preset) {
+            case BEGINNER -> PublicAiBrain.Difficulty.ROOKIE;
+            case STANDARD -> PublicAiBrain.Difficulty.ELITE;
+            case ADVANCED -> PublicAiBrain.Difficulty.ACE;
+            case EXPERT -> PublicAiBrain.Difficulty.OVERLORD;
+        };
+    }
+
     private static Ruleset.PresetId preset(JsonNode node) {
         if (node == null || !node.isTextual()) return null;
         try {
