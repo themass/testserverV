@@ -33,3 +33,13 @@ Per the requested workflow, no unit tests, type checks, builds, or CI-gating run
 - Add target-isolated public-observation policy for Melee rather than using the legacy multi-target heuristic.
 - Expand benchmark corpus across all rule presets and calibrate level separation.
 - Freeze features, then run Maven unit tests, parity, module build, integration tests, and platform acceptance once.
+
+
+## Follow-up increment — independent practice tier and target-isolated Melee
+
+- `practice.create` accepts optional `aiDifficulty` values `ROOKIE`, `ELITE`, `ACE`, `OVERLORD`; map/rules `preset` remains independent. Omission preserves the prior preset-to-tier default; invalid values return `BAD_SHAPE`.
+- Updated `docs/game/protocol.md` to describe the additive request field.
+- Melee bots now partition their own public `TargetShot` observations by `targetId`, run the AI independently for each living target, and vote across target-local recommendations. Conflicting outcomes at the same coordinate on different boards are not merged into one impossible observation set.
+- Added regression test source covering the same coordinate being a miss against one target and a body hit against another.
+- Commits: `8370af4` (practice API), `7b8a622` (practice API test), `cdefe08` (protocol docs), `2accdf0` (Melee target isolation), `e52fef0` (Melee test).
+- Tests remain intentionally unexecuted until feature freeze.
