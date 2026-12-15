@@ -68,3 +68,11 @@ Per the requested workflow, no unit tests, type checks, builds, or CI-gating run
 - The benchmark records per-seed shot counts and per-tier means as JSON when `AI_BENCHMARK_OUTPUT` is configured.
 - Uses fixed seeds and bounded search budgets for reproducibility and bounded execution.
 - Test source is added but not executed during continuous development. Difficulty separation and performance conclusions remain unverified until the final benchmark run.
+
+
+## Benchmark reporting refinement
+
+- Extended the Java difficulty benchmark report with min/max, p50 and p95 shot counts in addition to per-seed results and mean.
+- This aligns the Java report shape more closely with the TypeScript benchmark and makes outlier behavior visible.
+- Source commit: `c03eb59`.
+- Still not executed; no claims about measured difficulty ordering are made before the feature-freeze benchmark.
