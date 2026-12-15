@@ -51,3 +51,11 @@ Per the requested workflow, no unit tests, type checks, builds, or CI-gating run
 - A Melee decision now comes only from target-local public histories. If no living target yields a legal decision, the AI returns no fire command rather than silently mixing target boards.
 - Added a regression case where each target has independently revealed all heads; the bot must not issue a move by merging those observations.
 - Tests added but not run during continuous development. Final Maven and cross-language parity matrix remains pending.
+
+
+## Shared TS/Dart/Java parity harness
+
+- Added `PublicAiParityTest`, which reads the exact shared JSON input corpus and the TypeScript-exported expected decisions through environment-provided paths.
+- The Java comparison covers all four difficulty tiers and both node budgets, comparing chosen cell, fallback status, and enumerated layout count.
+- The AI branch parity script now optionally invokes the Java Maven test when `PLANE_DUEL_JAVA_REPO` points to a checkout of `testserverV` on `feat/plane-duel-ai-java`. TS remains the source of expected vectors; Dart and Java compare against the same export.
+- The parity harness has not been executed during the continuous-development phase. The final freeze must run it with the Java checkout path configured.
