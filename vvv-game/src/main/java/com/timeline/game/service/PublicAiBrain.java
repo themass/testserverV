@@ -114,15 +114,31 @@ public final class PublicAiBrain {
             true, 0);
         if (expired.getAsBoolean()) return fallback.get();
 
-        if (difficulty == Difficulty.ROOKIE || difficulty == Difficulty.ELITE) {
+        if (difficulty == Difficulty.ROOKIE) {
             int best = candidates.stream().mapToInt(c -> (int) unresolvedBodies.stream()
                 .filter(c.cells()::contains).count()).max().orElse(0);
             List<Rules.Cell> pool = candidates.stream()
                 .filter(c -> unresolvedBodies.stream().filter(c.cells()::contains).count() == best)
                 .map(Candidate::head).toList();
-            if (difficulty == Difficulty.ROOKIE && random.nextDouble() < 0.35) {
-                return new Decision(pick(legal, random), false, 0);
+            if (random.nextDouble() < 0.35) return new Decision(pick(legal, random), false, 0);
+            return pool.isEmpty() ? fallback.get() : new Decision(pick(pool, random), false, 0);
+        }
+        if (difficulty == Difficulty.ELITE) {
+            // Local probability heatmap: keep placements explaining the strongest
+            // unresolved-body evidence, then vote across their unshot occupied cells.
+            int best = candidates.stream().mapToInt(c -> (int) unresolvedBodies.stream()
+                .filter(c.cells()::contains).count()).max().orElse(0);
+            Map<String, Integer> heat = new HashMap<>();
+            for (Candidate candidate : candidates) {
+                int evidence = (int) unresolvedBodies.stream().filter(candidate.cells()::contains).count();
+                if (evidence != best) continue;
+                for (String cell : candidate.cells()) {
+                    if (!shots.containsKey(cell)) heat.merge(cell, 1, Integer::sum);
+                }
             }
+            int peak = heat.values().stream().mapToInt(Integer::intValue).max().orElse(0);
+            List<Rules.Cell> pool = legal.stream()
+                .filter(cell -> peak > 0 && heat.getOrDefault(cell.key(), 0) == peak).toList();
             return pool.isEmpty() ? fallback.get() : new Decision(pick(pool, random), false, 0);
         }
 
