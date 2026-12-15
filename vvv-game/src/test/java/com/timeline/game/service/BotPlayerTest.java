@@ -179,6 +179,26 @@ class BotPlayerTest {
     }
 
     @Test
+    void melee所有目标都已公开击中全部机头时不回退到混合目标历史() {
+        var shots = List.of(
+            new GameTypes.TargetShot("target-a", 2, 2, Rules.ShotResult.HEAD, "a0"),
+            new GameTypes.TargetShot("target-a", 7, 7, Rules.ShotResult.HEAD, "a1"),
+            new GameTypes.TargetShot("target-b", 2, 2, Rules.ShotResult.HEAD, "b0"),
+            new GameTypes.TargetShot("target-b", 7, 7, Rules.ShotResult.HEAD, "b1"));
+        var view = new GameTypes.GameView(GameTypes.Mode.MELEE, GameTypes.GamePhase.PLAYING,
+            null, null, 3,
+            new GameTypes.YouView(List.of(cell(3, 3)), 0, true, shots, List.of(), false, null),
+            List.of(
+                new GameTypes.OtherPlayerView("target-a", true, true, 0, false),
+                new GameTypes.OtherPlayerView("target-b", true, true, 0, false)));
+        BotPlayer bot = new BotPlayer(BOT, Ruleset.PresetId.STANDARD,
+            PublicAiBrain.Difficulty.ACE, () -> 0.25);
+        assertTrue(bot.poll(view, RULES, 0).isEmpty());
+        assertTrue(bot.poll(view, RULES, 3500).isEmpty(),
+            "completed target histories must not be merged into a legacy whole-view decision");
+    }
+
+    @Test
     void melee已提交后本轮不再出手新一轮再出手一次() {
         // TS it('melee：已提交（you.submitted）后本轮不再出手；新一轮再出手一次')
         BotPlayer d = mk();
