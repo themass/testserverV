@@ -726,9 +726,18 @@ public final class GameHub implements GameCommandSink {
                            boolean listed, Ruleset.PresetId preset, Integer campaignSeq) {
         String roomCode = uniqueRoomCode();
         AtomicInteger botSeq = new AtomicInteger();
-        BiFunction<String, Integer, GameBot> botFactory = (difficulty, index) -> new BotPlayer(
-            Table.BOT_ID_PREFIX + roomCode + ":" + index + ":" + botSeq.incrementAndGet(),
-            Ruleset.PresetId.valueOf(difficulty), rng);
+        BiFunction<String, Integer, GameBot> botFactory = (difficulty, index) -> {
+            Ruleset.PresetId presetId = Ruleset.PresetId.valueOf(difficulty);
+            PublicAiBrain.Difficulty aiDifficulty = switch (presetId) {
+                case BEGINNER -> PublicAiBrain.Difficulty.ROOKIE;
+                case STANDARD -> PublicAiBrain.Difficulty.ELITE;
+                case ADVANCED -> PublicAiBrain.Difficulty.ACE;
+                case EXPERT -> PublicAiBrain.Difficulty.OVERLORD;
+            };
+            return new BotPlayer(
+                Table.BOT_ID_PREFIX + roomCode + ":" + index + ":" + botSeq.incrementAndGet(),
+                presetId, aiDifficulty, rng);
+        };
         Table.Options opts = new Table.Options(roomCode, kind, capacity, rules, nowMs.getAsLong(),
             listed, null, botFactory, rng, preset).withCampaign(campaignSeq);
         Table table = new Table(opts);
