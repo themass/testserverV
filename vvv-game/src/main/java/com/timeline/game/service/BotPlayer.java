@@ -7,6 +7,7 @@ import com.timeline.game.domain.Ruleset;
 import com.timeline.game.engine.Engine;
 
 import java.util.Objects;
+import java.util.List;
 import java.util.Optional;
 import java.util.function.DoubleSupplier;
 
@@ -36,6 +37,7 @@ public final class BotPlayer implements GameBot {
     private final String playerId;
     private final Ruleset.PresetId difficulty;
     private final DoubleSupplier rng;
+    private final PublicAiBrain.Difficulty aiDifficulty;
 
     /** 当前计划：决策点键、计划出手时间、制定计划时的 deadlineAt。 */
     private String planKey;
@@ -47,8 +49,15 @@ public final class BotPlayer implements GameBot {
     private String doneKey;
 
     public BotPlayer(String playerId, Ruleset.PresetId difficulty, DoubleSupplier rng) {
+        this(playerId, difficulty, null, rng);
+    }
+
+    /** Explicit AI difficulty is independent from the map/rules preset. */
+    public BotPlayer(String playerId, Ruleset.PresetId rulesPreset,
+                     PublicAiBrain.Difficulty aiDifficulty, DoubleSupplier rng) {
         this.playerId = playerId;
-        this.difficulty = difficulty;
+        this.difficulty = rulesPreset;
+        this.aiDifficulty = aiDifficulty;
         this.rng = rng;
     }
 
@@ -116,7 +125,25 @@ public final class BotPlayer implements GameBot {
             return Optional.of(new Engine.GameCommand.Place(
                 Placement.autoPlace(rules.boardSize(), rules.planeCount(), rng)));
         }
-        Rules.Cell cell = BotBrain.chooseShot(view, rules, difficulty, rng);
+        Rules.Cell cell;
+        if (aiDifficulty != null && view.mode() == GameTypes.Mode.DUEL) {
+            // Only public outgoing shot history for this duel enters the decision boundary.
+            List<PublicAiBrain.Observation> publicShots = view.you().shots().stream()
+                .map(s -> new PublicAiBrain.Observation(s.row(), s.col(),
+                    switch (s.result()) {
+                        case MISS -> PublicAiBrain.Outcome.MISS;
+                        case BODY -> PublicAiBrain.Outcome.BODY;
+                        case HEAD -> PublicAiBrain.Outcome.HEAD;
+                    }))
+                .toList();
+            long seed = (long) Math.floor(rng.getAsDouble() * 4_294_967_296.0);
+            PublicAiBrain.Decision decision = PublicAiBrain.chooseShot(
+                rules.boardSize(), rules.planeCount(), publicShots, aiDifficulty, seed, 12_000, 35);
+            cell = decision.cell();
+        } else {
+            // Keep multi-opponent mode on its existing per-target heuristic for this increment.
+            cell = BotBrain.chooseShot(view, rules, difficulty, rng);
+        }
         return cell == null ? Optional.empty()
             : Optional.of(new Engine.GameCommand.Fire(cell.row(), cell.col()));
     }
