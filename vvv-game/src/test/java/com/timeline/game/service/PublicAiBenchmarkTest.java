@@ -66,6 +66,12 @@ class PublicAiBenchmarkTest {
         throw new AssertionError(level + " exhausted the board without finding all heads");
     }
 
+    private static int percentile(List<Integer> values, double p) {
+        List<Integer> sorted = values.stream().sorted().toList();
+        int index = Math.max(0, Math.min(sorted.size() - 1, (int) Math.ceil(sorted.size() * p) - 1));
+        return sorted.get(index);
+    }
+
     @Test
     void recordsReproducibleDifficultyMatrixAcrossAllServerRulePresets() throws Exception {
         long[] seeds = {0x51A7L, 0x73B9L, 0x9C31L};
@@ -80,15 +86,21 @@ class PublicAiBenchmarkTest {
             for (PublicAiBrain.Difficulty level : PublicAiBrain.Difficulty.values()) {
                 ArrayNode shots = JSON.createArrayNode();
                 int total = 0;
+                List<Integer> distribution = new ArrayList<>();
                 for (long seed : seeds) {
                     int count = play(rules, level, seed);
                     shots.add(count);
+                    distribution.add(count);
                     total += count;
                 }
                 ObjectNode row = levels.addObject();
                 row.put("level", level.name());
                 row.put("samples", seeds.length);
                 row.put("meanShots", total / (double) seeds.length);
+                row.put("minShots", distribution.stream().mapToInt(Integer::intValue).min().orElse(0));
+                row.put("maxShots", distribution.stream().mapToInt(Integer::intValue).max().orElse(0));
+                row.put("p50Shots", percentile(distribution, 0.50));
+                row.put("p95Shots", percentile(distribution, 0.95));
                 row.set("shots", shots);
             }
         }
