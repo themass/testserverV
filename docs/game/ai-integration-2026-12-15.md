@@ -59,3 +59,12 @@ Per the requested workflow, no unit tests, type checks, builds, or CI-gating run
 - The Java comparison covers all four difficulty tiers and both node budgets, comparing chosen cell, fallback status, and enumerated layout count.
 - The AI branch parity script now optionally invokes the Java Maven test when `PLANE_DUEL_JAVA_REPO` points to a checkout of `testserverV` on `feat/plane-duel-ai-java`. TS remains the source of expected vectors; Dart and Java compare against the same export.
 - The parity harness has not been executed during the continuous-development phase. The final freeze must run it with the Java checkout path configured.
+
+
+## Reproducible Java difficulty benchmark
+
+- Added `PublicAiBenchmarkTest` to simulate public-information games across every shipped Java rules preset (BEGINNER/STANDARD/ADVANCED/EXPERT) and all four AI tiers.
+- Hidden layouts are generated exclusively inside the benchmark harness with a seeded RNG and validated by the authoritative placement rules; only shot outcomes are passed to `PublicAiBrain`.
+- The benchmark records per-seed shot counts and per-tier means as JSON when `AI_BENCHMARK_OUTPUT` is configured.
+- Uses fixed seeds and bounded search budgets for reproducibility and bounded execution.
+- Test source is added but not executed during continuous development. Difficulty separation and performance conclusions remain unverified until the final benchmark run.
