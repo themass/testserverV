@@ -43,3 +43,11 @@ Per the requested workflow, no unit tests, type checks, builds, or CI-gating run
 - Added regression test source covering the same coordinate being a miss against one target and a body hit against another.
 - Commits: `8370af4` (practice API), `7b8a622` (practice API test), `cdefe08` (protocol docs), `2accdf0` (Melee target isolation), `e52fef0` (Melee test).
 - Tests remain intentionally unexecuted until feature freeze.
+
+
+## Melee target-isolation hardening — 2026-12-15
+
+- Removed the legacy whole-view `BotBrain.chooseShot(view, ...)` fallback from the four-level Melee path. That fallback could combine identical coordinates observed against different opponents after target-local AI had no vote.
+- A Melee decision now comes only from target-local public histories. If no living target yields a legal decision, the AI returns no fire command rather than silently mixing target boards.
+- Added a regression case where each target has independently revealed all heads; the bot must not issue a move by merging those observations.
+- Tests added but not run during continuous development. Final Maven and cross-language parity matrix remains pending.
