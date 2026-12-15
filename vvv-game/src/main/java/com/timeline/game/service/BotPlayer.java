@@ -163,7 +163,6 @@ public final class BotPlayer implements GameBot {
             }
             Map<String, Integer> votes = new HashMap<>();
             long baseSeed = (long) Math.floor(rng.getAsDouble() * 4_294_967_296.0);
-            int targetCount = 0;
             for (var target : view.others()) {
                 if (!target.alive()) continue;
                 long targetSeed = baseSeed ^ (long) target.playerId().hashCode() * 0x9E3779B97F4A7C15L;
@@ -173,14 +172,15 @@ public final class BotPlayer implements GameBot {
                     aiDifficulty, targetSeed, 4_000, 12);
                 if (decision.cell() != null) {
                     votes.merge(decision.cell().key(), 1, Integer::sum);
-                    targetCount++;
                 }
             }
             int maxVotes = votes.values().stream().mapToInt(Integer::intValue).max().orElse(0);
             List<Rules.Cell> top = votes.entrySet().stream()
                 .filter(e -> e.getValue() == maxVotes)
                 .map(e -> parseCell(e.getKey())).toList();
-            cell = top.isEmpty() ? BotBrain.chooseShot(view, rules, difficulty, rng)
+            // Never fall back to the legacy whole-view heuristic: it merges coordinates
+            // from different target boards. No target vote means no safe public move exists.
+            cell = top.isEmpty() ? null
                 : top.get((int) Math.floor(rng.getAsDouble() * top.size()));
         } else {
             cell = BotBrain.chooseShot(view, rules, difficulty, rng);
