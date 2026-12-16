@@ -985,8 +985,15 @@ public final class GameHub implements GameCommandSink {
         for (Long uid : humans) {
             String pid = String.valueOf(uid);
             GameProfileService.ProfileView view = profiles.profile(uid, nicknameOf(pid), now);
-            sendToPlayer(pid, GameEvt.PROFILE_NOW, null, HubOutbound.profileNode(mapper, view));
             GameSettlementService.PlayerDelta d = byUser.get(uid);
+            var profileNode = HubOutbound.profileNode(mapper, view);
+            // Emit only on the claimed match settlement. Reconnect snapshots list medals
+            // but never replay the one-shot ceremony or issue additional currency.
+            if (d != null && !d.achievementUnlocks().isEmpty()) {
+                profileNode.put("achievementMatchId", ctx.gameId());
+                profileNode.set("achievementUnlocks", mapper.valueToTree(d.achievementUnlocks()));
+            }
+            sendToPlayer(pid, GameEvt.PROFILE_NOW, null, profileNode);
             if (d == null) continue;
             if (!withBots && view.rank() != null) {
                 sendToPlayer(pid, GameEvt.RANK_CHANGED, null, HubOutbound.rankChangedNode(mapper,

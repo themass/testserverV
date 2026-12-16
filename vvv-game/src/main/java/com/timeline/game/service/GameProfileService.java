@@ -1,6 +1,7 @@
 package com.timeline.game.service;
 
 import com.timeline.game.domain.Coins;
+import com.timeline.game.domain.Achievements;
 import com.timeline.game.domain.Nickname;
 import com.timeline.game.domain.Rank;
 import com.timeline.game.persistence.GameCoinLedgerMapper;
@@ -80,7 +81,14 @@ public final class GameProfileService {
             Rank.seasonNumber(nowMs));
     }
 
-    public record ProfileView(long userId, String nickname, RankView rank, WalletView coins, int season) {}
+    public record ProfileView(long userId, String nickname, RankView rank, WalletView coins, int season,
+                               List<Achievements.Medal> achievements) {
+        public ProfileView(long userId, String nickname, RankView rank, WalletView coins, int season) {
+            this(userId, nickname, rank, coins, season, Achievements.snapshot(
+                rank == null ? 0 : rank.wins(), rank == null ? 0 : rank.totalHits(),
+                rank == null ? 0 : rank.scoringGames()));
+        }
+    }
     public record RankView(int tier, int stars, int lossStreak, int wins, int losses,
                            int totalHits, int bestTier, int bestStars, int streak, int scoringGames) {}
     public record WalletView(int balance) {}
