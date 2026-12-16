@@ -746,6 +746,16 @@ class GameHubTest {
         assertNull(hub.peekRoomOf("10")); // 唯一真人离开：桌子关闭不再空转
     }
 
+    @Test
+    void 练习桌允许独立配置AI难度且拒绝非法难度() {
+        connect("s1", 10, null);
+        send("s1", "practice.create", "{\"preset\":\"standard\",\"capacity\":2,\"aiDifficulty\":\"not-a-tier\"}");
+        assertError("s1", "BAD_SHAPE");
+        send("s1", "practice.create", "{\"preset\":\"standard\",\"capacity\":2,\"aiDifficulty\":\"OVERLORD\"}");
+        assertNotNull(roomCodeOf("s1"));
+        assertEquals("practice", tableOf("s1").path("kind").asText());
+    }
+
     // ================================================================ 踢人（hub-p2）
 
     @Test

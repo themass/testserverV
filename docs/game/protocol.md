@@ -70,7 +70,7 @@ RATE_LIMITED INTERNAL
 | `room.listed` | listed | `table.state` |
 | `queue.join` | capacity, preset, ticket | `queue.status` |
 | `queue.leave` | — | `queue.status` |
-| `practice.create` | preset | `table.state` |
+| `practice.create` | preset, capacity?, aiDifficulty? (`ROOKIE`/`ELITE`/`ACE`/`OVERLORD`; optional, defaults to legacy preset mapping) | `table.state` |
 | `game.place` | planes（布阵，Placement 校验同 TS） | `game.planeAccepted` |
 | `game.fire` | row, col | `game.shot` |
 | `game.item` | itemId, row, col | `game.shot` |

@@ -7,6 +7,9 @@ import com.timeline.game.domain.Ruleset;
 import com.timeline.game.engine.Engine;
 
 import java.util.Objects;
+import java.util.List;
+import java.util.Map;
+import java.util.HashMap;
 import java.util.Optional;
 import java.util.function.DoubleSupplier;
 
@@ -36,6 +39,7 @@ public final class BotPlayer implements GameBot {
     private final String playerId;
     private final Ruleset.PresetId difficulty;
     private final DoubleSupplier rng;
+    private final PublicAiBrain.Difficulty aiDifficulty;
 
     /** 当前计划：决策点键、计划出手时间、制定计划时的 deadlineAt。 */
     private String planKey;
@@ -47,8 +51,15 @@ public final class BotPlayer implements GameBot {
     private String doneKey;
 
     public BotPlayer(String playerId, Ruleset.PresetId difficulty, DoubleSupplier rng) {
+        this(playerId, difficulty, null, rng);
+    }
+
+    /** Explicit AI difficulty is independent from the map/rules preset. */
+    public BotPlayer(String playerId, Ruleset.PresetId rulesPreset,
+                     PublicAiBrain.Difficulty aiDifficulty, DoubleSupplier rng) {
         this.playerId = playerId;
-        this.difficulty = difficulty;
+        this.difficulty = rulesPreset;
+        this.aiDifficulty = aiDifficulty;
         this.rng = rng;
     }
 
@@ -105,6 +116,12 @@ public final class BotPlayer implements GameBot {
         return "round:" + view.round();
     }
 
+    private static Rules.Cell parseCell(String key) {
+        int comma = key.indexOf(',');
+        return new Rules.Cell(Integer.parseInt(key.substring(0, comma)),
+            Integer.parseInt(key.substring(comma + 1)));
+    }
+
     private double scheduleAt(long now, Long deadlineAt) {
         double actAt = now + THINK_LO_MS + rng.getAsDouble() * (THINK_HI_MS - THINK_LO_MS);
         if (deadlineAt != null) actAt = Math.min(actAt, deadlineAt - DEADLINE_MARGIN_MS);
@@ -116,7 +133,58 @@ public final class BotPlayer implements GameBot {
             return Optional.of(new Engine.GameCommand.Place(
                 Placement.autoPlace(rules.boardSize(), rules.planeCount(), rng)));
         }
-        Rules.Cell cell = BotBrain.chooseShot(view, rules, difficulty, rng);
+        Rules.Cell cell;
+        if (aiDifficulty != null && view.mode() == GameTypes.Mode.DUEL) {
+            // Only public outgoing shot history for this duel enters the decision boundary.
+            List<PublicAiBrain.Observation> publicShots = view.you().shots().stream()
+                .map(s -> new PublicAiBrain.Observation(s.row(), s.col(),
+                    switch (s.result()) {
+                        case MISS -> PublicAiBrain.Outcome.MISS;
+                        case BODY -> PublicAiBrain.Outcome.BODY;
+                        case HEAD -> PublicAiBrain.Outcome.HEAD;
+                    }))
+                .toList();
+            long seed = (long) Math.floor(rng.getAsDouble() * 4_294_967_296.0);
+            PublicAiBrain.Decision decision = PublicAiBrain.chooseShot(
+                rules.boardSize(), rules.planeCount(), publicShots, aiDifficulty, seed, 12_000, 35);
+            cell = decision.cell();
+        } else if (aiDifficulty != null && view.mode() == GameTypes.Mode.MELEE) {
+            // Isolate each living opponent's public outcome history. Never merge target boards:
+            // the same coordinate can be a hit on one target and a miss on another.
+            Map<String, List<PublicAiBrain.Observation>> byTarget = new HashMap<>();
+            for (var shot : view.you().shots()) {
+                byTarget.computeIfAbsent(shot.targetId(), ignored -> new java.util.ArrayList<>())
+                    .add(new PublicAiBrain.Observation(shot.row(), shot.col(),
+                        switch (shot.result()) {
+                            case MISS -> PublicAiBrain.Outcome.MISS;
+                            case BODY -> PublicAiBrain.Outcome.BODY;
+                            case HEAD -> PublicAiBrain.Outcome.HEAD;
+                        }));
+            }
+            Map<String, Integer> votes = new HashMap<>();
+            long baseSeed = (long) Math.floor(rng.getAsDouble() * 4_294_967_296.0);
+            for (var target : view.others()) {
+                if (!target.alive()) continue;
+                long targetSeed = baseSeed ^ (long) target.playerId().hashCode() * 0x9E3779B97F4A7C15L;
+                PublicAiBrain.Decision decision = PublicAiBrain.chooseShot(
+                    rules.boardSize(), rules.planeCount(),
+                    byTarget.getOrDefault(target.playerId(), List.of()),
+                    aiDifficulty, targetSeed, 4_000, 12);
+                if (decision.cell() != null) {
+                    votes.merge(decision.cell().key(), 1, Integer::sum);
+                }
+            }
+            int maxVotes = votes.values().stream().mapToInt(Integer::intValue).max().orElse(0);
+            List<Rules.Cell> top = votes.entrySet().stream()
+                .filter(e -> e.getValue() == maxVotes)
+                .map(e -> parseCell(e.getKey())).toList();
+            // Never fall back to the legacy whole-view heuristic: it merges coordinates
+            // from different target boards. No target vote means no safe public move exists.
+            cell = top.isEmpty() ? null
+                : top.get((int) Math.floor(rng.getAsDouble() * top.size()));
+        } else {
+            cell = BotBrain.chooseShot(view, rules, difficulty, rng);
+        }
         return cell == null ? Optional.empty()
             : Optional.of(new Engine.GameCommand.Fire(cell.row(), cell.col()));
     }
