@@ -194,6 +194,7 @@ public final class HubOutbound {
         node.set("rank", p.rank() == null ? node.nullNode() : rankViewNode(mapper, p.rank()));
         node.set("coins", p.coins() == null ? node.nullNode() : coinsNode(mapper, p.coins()));
         node.put("season", p.season());
+        node.set("achievements", mapper.valueToTree(p.achievements()));
         return node;
     }
 

@@ -1,6 +1,7 @@
 package com.timeline.game.service;
 
 import com.timeline.game.domain.Coins;
+import com.timeline.game.domain.Achievements;
 import com.timeline.game.domain.GameTypes;
 import com.timeline.game.domain.Rank;
 import com.timeline.game.persistence.GameCampaignMapper;
@@ -102,7 +103,12 @@ public final class GameSettlementService {
 
     /** 单个真人的结算摘要（Hub 推送 profile/rankChanged/coinsChanged 的数据源）。
      *  outcome = 按名次结算结果（win/neutral/loss，2026-12-08）；人机局给 loss 占位（推送侧不消费）。 */
-    public record PlayerDelta(long userId, int deltaStar, int coinApplied, boolean coinCapped, String outcome) {}
+    public record PlayerDelta(long userId, int deltaStar, int coinApplied, boolean coinCapped,
+                              String outcome, List<String> achievementUnlocks) {
+        public PlayerDelta(long userId, int deltaStar, int coinApplied, boolean coinCapped, String outcome) {
+            this(userId, deltaStar, coinApplied, coinCapped, outcome, List.of());
+        }
+    }
 
     /** 逐发炮弹（game_shot 一行的原料）：电脑发炮 byUser=null；result 用 wire 小写词 miss/body/head。 */
     public record ShotRecord(Long byUser, Long targetUser, int row, int col,
@@ -276,7 +282,12 @@ public final class GameSettlementService {
 
             matchPlayerMapper.updateResult(ctx.gameId(), uid, rank == Integer.MAX_VALUE ? null : rank,
                 eliminatedRound, hits, win ? 1 : 0, deltaStar, p.mmr(), mmrAfter, scoring ? 1 : 0);
-            deltas.add(new PlayerDelta(uid, deltaStar, coinApplied, coinCapped, outcome.name().toLowerCase()));
+            // Same authoritative counters written in this claimed settlement transaction.
+            int nextWins = p.wins() + (scoring && outcome == Rank.Outcome.WIN ? 1 : 0);
+            var achievements = Achievements.crossed(p.wins(), p.totalHits(), p.scoringGames(),
+                nextWins, p.totalHits() + hits, p.scoringGames() + (scoring ? 1 : 0));
+            deltas.add(new PlayerDelta(uid, deltaStar, coinApplied, coinCapped,
+                outcome.name().toLowerCase(), achievements));
         }
 
         matchMapper.markClosed(ctx.gameId(), "finished", ctx.nowMs(),
