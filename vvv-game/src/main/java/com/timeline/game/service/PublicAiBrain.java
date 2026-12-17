@@ -114,6 +114,11 @@ public final class PublicAiBrain {
             true, 0);
         if (expired.getAsBoolean()) return fallback.get();
 
+        if (remaining == 1 && difficulty != Difficulty.ROOKIE) {
+            var possible = candidates.stream()
+                .filter(c -> c.cells().containsAll(unresolvedBodies)).limit(2).toList();
+            if (possible.size() == 1) return new Decision(possible.get(0).head(), false, 1);
+        }
         if (difficulty == Difficulty.ROOKIE) {
             int best = candidates.stream().mapToInt(c -> (int) unresolvedBodies.stream()
                 .filter(c.cells()::contains).count()).max().orElse(0);
