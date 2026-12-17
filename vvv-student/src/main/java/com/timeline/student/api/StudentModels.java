@@ -28,7 +28,9 @@ public final class StudentModels {
     public record Line(int seq, String text, String pinyin) {}
     /** claimId is the reader-facing handle on 出处: every published annotation is backed by a claim whose
      *  citations the student API can already serve, so 注释 can show 看出处 like 写作年代 does. */
-    public record AnnotationItem(String id, int lineSeq, String kind, String text, String claimId) {}
+    /** claimKind/certainty come from the claim behind the note, so a note can show 史实/理解/演绎 like backgrounds do. */
+    public record AnnotationItem(String id, int lineSeq, String kind, String text, String claimId,
+                                 String claimKind, String certainty) {}
     /** claimKind/certainty come from the claim behind the text, so the page can show 史实/理解/演绎 without guessing. */
     /** One per layer: the reader is not split by grade, so the server picks the single text to show. */
     public record BackgroundItem(String id, String layer, String body, String claimId,

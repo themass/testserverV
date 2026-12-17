@@ -1,7 +1,7 @@
 -- Read-only integrity audit. There are NO foreign keys by project rule, so this file is the
 -- enforcement substitute. Run it after EVERY data change and before ANY publish decision.
 -- Expected result: every bad_rows = 0. A non-zero row is a blocked publish, not a warning.
--- Currently 156 checks (C1-C10): C1-C7 = 106, C8 (V006 media/script) = 20, C9 (V007/V008 agent) = 18, C10 (V009 studio) = 12.
+-- Currently 194 checks (C1-C11): C1-C7 = 106, C8 (V006 media/script) = 20, C9 (V007/V008 agent) = 18, C10 (V009 studio) = 12, C11 (V121 minimal structure) = 38.
 -- Since V003 they also cover THEME, poetry_coverage,
 -- poetry_review_log, poetry_source.source_kind/reliability and poetry_background.body_text/audience.
 -- Conventions checked here (see docs/poetry/data-model.md):
@@ -15,6 +15,8 @@
 --   C8 media and script rows reference existing rows (V006)
 --   C9 agent task/run/mandate/proposal/review/receipt rows are consistent (V007/V008)
 --   C10 per-item proposal decisions and the Studio human-check log are consistent (V009)
+--   C11 minimal structure integrity: dispute groups/members, claim_time, alias, source snapshots,
+--       citation snapshot/evidence_kind and work variants are consistent (V121)
 
 SELECT 'C1_orphan_dynasty' AS check_name, COUNT(*) AS bad_rows FROM poetry_dynasty x LEFT JOIN poetry_content c ON c.id=x.id WHERE c.id IS NULL
 UNION ALL SELECT 'C1_orphan_period', COUNT(*) FROM poetry_period x LEFT JOIN poetry_content c ON c.id=x.id WHERE c.id IS NULL
@@ -204,7 +206,7 @@ UNION ALL SELECT 'C6_coverage_year_zero', COUNT(*) FROM poetry_coverage v WHERE 
 
 UNION ALL SELECT 'C7_invalid_source_kind', COUNT(*) FROM poetry_source s
   WHERE s.source_kind IS NOT NULL AND s.source_kind NOT IN
-    ('OFFICIAL_HISTORY','YEAR_BOOK','ANTHOLOGY','TEXTBOOK','MODERN_STUDY','DIGITIZED_TEXT','ONLINE_ENTRY','OTHER')
+    ('OFFICIAL_HISTORY','YEAR_BOOK','ANTHOLOGY','ANTHOLOGY_PAGE','POETRY_COLLECTION','POETRY_COLLECTION_VOL','TEXTBOOK','MODERN_STUDY','DIGITIZED_TEXT','ONLINE_ENTRY','OTHER')
 UNION ALL SELECT 'C7_invalid_reliability', COUNT(*) FROM poetry_source s
   WHERE s.reliability IS NOT NULL AND s.reliability NOT IN ('HIGH','MEDIUM','LOW','UNKNOWN')
 UNION ALL SELECT 'C7_invalid_coverage_entity_type', COUNT(*) FROM poetry_coverage v
@@ -343,4 +345,97 @@ UNION ALL SELECT 'C10_log_items_row_incomplete', COUNT(*) FROM poetry_studio_che
 UNION ALL SELECT 'C10_log_missing_source', COUNT(*) FROM poetry_studio_check_log l
   LEFT JOIN poetry_source s ON s.id=l.source_id WHERE l.source_id IS NOT NULL AND s.id IS NULL
 UNION ALL SELECT 'C10_log_missing_proposal', COUNT(*) FROM poetry_studio_check_log l
-  LEFT JOIN poetry_agent_proposal p ON p.id=l.proposal_id WHERE l.proposal_id IS NOT NULL AND p.id IS NULL;
+  LEFT JOIN poetry_agent_proposal p ON p.id=l.proposal_id WHERE l.proposal_id IS NOT NULL AND p.id IS NULL
+-- C11 minimal structure integrity (V121). New tables have no foreign keys either; the same audit
+-- substitute applies: orphans, enum drift, uniqueness and publication-visible consistency.
+-- DEPLOY ORDER: apply V121 BEFORE shipping a build that runs this file (see C10 note above).
+UNION ALL SELECT 'C11_dispute_group_bad_state', COUNT(*) FROM poetry_dispute_group g
+  WHERE g.state NOT IN ('OPEN','ADOPTED','CLOSED')
+UNION ALL SELECT 'C11_dispute_member_missing_group', COUNT(*) FROM poetry_dispute_member m
+  LEFT JOIN poetry_dispute_group g ON g.id=m.dispute_group_id WHERE g.id IS NULL
+UNION ALL SELECT 'C11_dispute_member_missing_claim', COUNT(*) FROM poetry_dispute_member m
+  LEFT JOIN poetry_claim cl ON cl.id=m.claim_id WHERE cl.id IS NULL
+UNION ALL SELECT 'C11_dispute_member_bad_stance', COUNT(*) FROM poetry_dispute_member m
+  WHERE m.stance NOT IN ('SUPPORT','ALTERNATIVE','REJECTED')
+UNION ALL SELECT 'C11_dispute_member_subject_mismatch', COUNT(*) FROM poetry_dispute_member m
+  JOIN poetry_dispute_group g ON g.id=m.dispute_group_id
+  JOIN poetry_claim cl ON cl.id=m.claim_id
+  WHERE cl.subject_id<>g.subject_id OR cl.property_key<>g.property_key
+UNION ALL SELECT 'C11_dispute_open_without_members', COUNT(*) FROM poetry_dispute_group g
+  LEFT JOIN poetry_dispute_member m ON m.dispute_group_id=g.id
+  WHERE g.state='OPEN' AND m.dispute_group_id IS NULL
+UNION ALL SELECT 'C11_dispute_adopted_missing_member', COUNT(*) FROM poetry_dispute_group g
+  LEFT JOIN poetry_dispute_member m ON m.dispute_group_id=g.id AND m.claim_id=g.adopted_claim_id
+  WHERE g.adopted_claim_id IS NOT NULL AND m.claim_id IS NULL
+UNION ALL SELECT 'C11_dispute_adopted_not_selected', COUNT(*) FROM poetry_dispute_group g
+  LEFT JOIN poetry_claim_selection cs
+    ON cs.subject_id=g.subject_id AND cs.property_key=g.property_key AND cs.claim_id=g.adopted_claim_id
+  WHERE g.state='ADOPTED' AND (g.adopted_claim_id IS NULL OR cs.claim_id IS NULL)
+UNION ALL SELECT 'C11_claim_time_missing_claim', COUNT(*) FROM poetry_claim_time t
+  LEFT JOIN poetry_claim cl ON cl.id=t.claim_id WHERE cl.id IS NULL
+UNION ALL SELECT 'C11_claim_time_not_time_span', COUNT(*) FROM poetry_claim_time t
+  JOIN poetry_claim cl ON cl.id=t.claim_id WHERE cl.property_key<>'time.span'
+UNION ALL SELECT 'C11_claim_time_bad_precision', COUNT(*) FROM poetry_claim_time t
+  WHERE t.time_precision NOT IN ('EXACT','RANGE','APPROXIMATE')
+UNION ALL SELECT 'C11_claim_time_zero_year', COUNT(*) FROM poetry_claim_time t
+  WHERE t.start_year=0 OR t.end_year=0
+UNION ALL SELECT 'C11_claim_time_bounds', COUNT(*) FROM poetry_claim_time t
+  WHERE t.start_year>t.end_year
+UNION ALL SELECT 'C11_claim_time_exact_not_equal', COUNT(*) FROM poetry_claim_time t
+  WHERE t.time_precision='EXACT' AND t.start_year<>t.end_year
+UNION ALL SELECT 'C11_claim_time_approx_flag_bad', COUNT(*) FROM poetry_claim_time t
+  WHERE t.approx_start NOT IN (0,1) OR t.approx_end NOT IN (0,1)
+UNION ALL SELECT 'C11_claim_time_on_unknown_certainty', COUNT(*) FROM poetry_claim_time t
+  JOIN poetry_claim cl ON cl.id=t.claim_id WHERE cl.certainty='UNKNOWN'
+UNION ALL SELECT 'C11_claim_time_adopted_mismatch_on_content', COUNT(*) FROM poetry_claim_selection cs
+  JOIN poetry_claim_time t ON t.claim_id=cs.claim_id
+  JOIN poetry_content c ON c.id=cs.subject_id
+  WHERE cs.property_key='time.span'
+    AND (c.start_year<>t.start_year OR c.end_year<>t.end_year OR c.time_precision<>t.time_precision)
+UNION ALL SELECT 'C11_alias_missing_entity', COUNT(*) FROM poetry_alias a
+  LEFT JOIN poetry_content c ON c.id=a.entity_id WHERE c.id IS NULL
+UNION ALL SELECT 'C11_alias_bad_kind', COUNT(*) FROM poetry_alias a
+  WHERE a.alias_kind NOT IN ('COURTESY','ART_NAME','PSEUDONYM','POSTHUMOUS','TEMPLE','FORMER_NAME','MODERN_NAME','VARIANT','OTHER')
+UNION ALL SELECT 'C11_alias_bad_script', COUNT(*) FROM poetry_alias a
+  WHERE a.script NOT IN ('SIMPLIFIED','TRADITIONAL')
+UNION ALL SELECT 'C11_alias_bad_primary_flag', COUNT(*) FROM poetry_alias a
+  WHERE a.is_primary NOT IN (0,1)
+UNION ALL SELECT 'C11_alias_primary_not_unique', COUNT(*) FROM
+  (SELECT entity_id FROM poetry_alias WHERE is_primary=1 GROUP BY entity_id HAVING COUNT(*)>1) t
+UNION ALL SELECT 'C11_alias_claim_mismatch', COUNT(*) FROM poetry_alias a
+  LEFT JOIN poetry_claim cl ON cl.id=a.claim_id
+  WHERE a.claim_id IS NOT NULL AND (cl.id IS NULL OR cl.subject_id<>a.entity_id)
+UNION ALL SELECT 'C11_snapshot_missing_source', COUNT(*) FROM poetry_source_snapshot s
+  LEFT JOIN poetry_source src ON src.id=s.source_id WHERE src.id IS NULL
+UNION ALL SELECT 'C11_snapshot_bad_kind', COUNT(*) FROM poetry_source_snapshot s
+  WHERE s.snapshot_kind NOT IN ('PAGE','SCAN','EDITION','OTHER')
+UNION ALL SELECT 'C11_snapshot_bad_sha256', COUNT(*) FROM poetry_source_snapshot s
+  WHERE s.sha256 NOT REGEXP '^[a-f0-9]{64}$'
+UNION ALL SELECT 'C11_snapshot_blank_fetched_by', COUNT(*) FROM poetry_source_snapshot s
+  WHERE TRIM(s.fetched_by)=''
+UNION ALL SELECT 'C11_citation_bad_evidence_kind', COUNT(*) FROM poetry_citation ci
+  WHERE ci.evidence_kind NOT IN ('DIRECT','INFERRED','DIGITAL_SNAPSHOT')
+UNION ALL SELECT 'C11_citation_snapshot_missing', COUNT(*) FROM poetry_citation ci
+  LEFT JOIN poetry_source_snapshot s ON s.id=ci.snapshot_id
+  WHERE ci.snapshot_id IS NOT NULL AND s.id IS NULL
+UNION ALL SELECT 'C11_citation_snapshot_source_mismatch', COUNT(*) FROM poetry_citation ci
+  JOIN poetry_source_snapshot s ON s.id=ci.snapshot_id WHERE s.source_id<>ci.source_id
+UNION ALL SELECT 'C11_variant_missing_work', COUNT(*) FROM poetry_work_variant v
+  LEFT JOIN poetry_content c ON c.id=v.work_id WHERE c.id IS NULL OR c.entity_type<>'WORK'
+UNION ALL SELECT 'C11_variant_base_version_missing', COUNT(*) FROM poetry_work_variant v
+  LEFT JOIN poetry_text_version tv ON tv.id=v.base_version_id WHERE tv.id IS NULL
+UNION ALL SELECT 'C11_variant_base_version_cross_work', COUNT(*) FROM poetry_work_variant v
+  JOIN poetry_text_version tv ON tv.id=v.base_version_id WHERE tv.work_id<>v.work_id
+UNION ALL SELECT 'C11_variant_line_missing', COUNT(*) FROM poetry_work_variant v
+  LEFT JOIN poetry_text_line l ON l.version_id=v.base_version_id AND l.line_seq=v.line_seq
+  WHERE v.line_seq IS NOT NULL AND l.version_id IS NULL
+UNION ALL SELECT 'C11_variant_missing_source', COUNT(*) FROM poetry_work_variant v
+  LEFT JOIN poetry_source s ON s.id=v.source_id WHERE s.id IS NULL
+UNION ALL SELECT 'C11_variant_bad_kind', COUNT(*) FROM poetry_work_variant v
+  WHERE v.variant_kind NOT IN ('VARIANT_TEXT','ALTERNATIVE_READING','ORTHOGRAPHIC','OMITTED_LINE','LINE_ORDER','OTHER')
+UNION ALL SELECT 'C11_variant_claim_mismatch', COUNT(*) FROM poetry_work_variant v
+  LEFT JOIN poetry_claim cl ON cl.id=v.claim_id
+  WHERE v.claim_id IS NOT NULL AND (cl.id IS NULL OR cl.subject_id<>v.work_id)
+UNION ALL SELECT 'C11_variant_duplicate', COUNT(*) FROM
+  (SELECT work_id, base_version_id, line_seq, variant_text FROM poetry_work_variant
+   GROUP BY work_id, base_version_id, line_seq, variant_text HAVING COUNT(*)>1) t;

@@ -50,6 +50,12 @@
             <artifactId>httpclient5</artifactId>
             <version>5.1.3</version>
         </dependency>
+        <!-- Google Play 订阅校验：服务账号 OAuth2 → Play Developer API（androidpublisher scope）。 -->
+        <dependency>
+            <groupId>com.google.auth</groupId>
+            <artifactId>google-auth-library-oauth2-http</artifactId>
+            <version>1.60.0</version>
+        </dependency>
 
         <dependency>
             <groupId>com.timeline</groupId>

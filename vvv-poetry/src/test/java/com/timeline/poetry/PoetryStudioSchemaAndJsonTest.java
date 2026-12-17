@@ -8,6 +8,7 @@ import com.timeline.poetry.api.PoetryAgentOrchestrationModels.TaskCreate;
 import com.timeline.poetry.api.PoetryStudioModels.ItemDecisions;
 import com.timeline.poetry.api.PoetryStudioModels.LocatorUpdate;
 import com.timeline.poetry.api.PoetryStudioModels.StudioResponse;
+import com.timeline.poetry.service.AuditRunner;
 import org.junit.jupiter.api.Test;
 import org.springframework.core.io.ByteArrayResource;
 import org.springframework.core.io.ClassPathResource;
@@ -47,6 +48,56 @@ class PoetryStudioSchemaAndJsonTest {
         assertEquals(0, fx.jdbc.queryForObject("SELECT COUNT(*) FROM poetry_studio_check_log_rolledback_20261107", Integer.class), "audit trail renamed, not dropped");
         assertEquals(0, fx.jdbc.queryForObject("SELECT COUNT(*) FROM poetry_agent_proposal_item_rolledback_20261107", Integer.class));
         assertEquals(1, fx.jdbc.queryForObject("SELECT COUNT(*) FROM poetry_schema_version WHERE version_no=7", Integer.class), "earlier ledger rows stay");
+    }
+
+    // ------------------------------------------------------------------ V121
+
+    @Test void v121CreatesMinimalStructureAndOpenChunwangDisputeGroup() throws Exception {
+        PoetryStudioFixture fx = new PoetryStudioFixture();
+        assertEquals(1, fx.jdbc.queryForObject("SELECT COUNT(*) FROM poetry_schema_version WHERE version_no=121", Integer.class));
+        assertEquals("OPEN", fx.jdbc.queryForObject("SELECT state FROM poetry_dispute_group WHERE id='dispute-chun-wang-time'", String.class));
+        assertNull(fx.jdbc.queryForObject("SELECT adopted_claim_id FROM poetry_dispute_group WHERE id='dispute-chun-wang-time'", String.class));
+        assertEquals(2, fx.jdbc.queryForObject("SELECT COUNT(*) FROM poetry_dispute_member WHERE dispute_group_id='dispute-chun-wang-time'", Integer.class));
+        assertEquals("SUPPORT", fx.jdbc.queryForObject("SELECT stance FROM poetry_dispute_member WHERE dispute_group_id='dispute-chun-wang-time' AND claim_id='claim-chun-wang-time-757'", String.class));
+        assertEquals("ALTERNATIVE", fx.jdbc.queryForObject("SELECT stance FROM poetry_dispute_member WHERE dispute_group_id='dispute-chun-wang-time' AND claim_id='claim-chun-wang-time-758'", String.class));
+        assertEquals(0, fx.jdbc.queryForObject("SELECT COUNT(*) FROM poetry_claim_time", Integer.class));
+        assertEquals(0, fx.jdbc.queryForObject("SELECT COUNT(*) FROM poetry_alias", Integer.class));
+        assertEquals(0, fx.jdbc.queryForObject("SELECT COUNT(*) FROM poetry_source_snapshot", Integer.class));
+        assertEquals(0, fx.jdbc.queryForObject("SELECT COUNT(*) FROM poetry_work_variant", Integer.class));
+        assertTrue(fx.jdbc.queryForObject("SELECT COUNT(*) FROM poetry_citation", Integer.class) > 0);
+        assertEquals(0, fx.jdbc.queryForObject("SELECT COUNT(*) FROM poetry_citation WHERE evidence_kind<>'DIRECT' OR snapshot_id IS NOT NULL", Integer.class));
+        assertEquals(0, fx.jdbc.queryForObject("SELECT COUNT(*) FROM poetry_source WHERE canonical_key IS NOT NULL", Integer.class));
+    }
+
+    @Test void realAuditRunsC11AndIsCleanOnTheFixture() throws Exception {
+        PoetryStudioFixture fx = new PoetryStudioFixture();
+        AuditRunner.Result r = new AuditRunner(fx.ds).run();
+        assertEquals(List.of(), r.nonZero());
+        assertEquals(194, r.totalChecks());
+    }
+
+    @Test void c11AuditCatchesBadAliasAndBadVariant() throws Exception {
+        PoetryStudioFixture fx = new PoetryStudioFixture();
+        fx.jdbc.update("INSERT INTO poetry_alias (id, entity_id, alias_text, normalized_text, alias_kind) VALUES ('a-bad','work-chun-wang','x','x','BOGUS')");
+        fx.jdbc.update("INSERT INTO poetry_work_variant (id, work_id, base_version_id, line_seq, variant_text, variant_kind, source_id) VALUES ('v-bad','work-chun-wang','text-does-not-exist',1,'x','BOGUS','src-bad')");
+        AuditRunner.Result r = new AuditRunner(fx.ds).run();
+        assertTrue(r.nonZero().contains("C11_alias_bad_kind=1"), r.nonZero().toString());
+        assertTrue(r.nonZero().contains("C11_variant_base_version_missing=1"), r.nonZero().toString());
+        assertTrue(r.nonZero().contains("C11_variant_missing_source=1"), r.nonZero().toString());
+        assertTrue(r.nonZero().contains("C11_variant_bad_kind=1"), r.nonZero().toString());
+    }
+
+    @Test void v121RollbackRemovesWhatV121Added() throws Exception {
+        PoetryStudioFixture fx = new PoetryStudioFixture();
+        String sql = new ClassPathResource("db/poetry/recovery/V121_rollback.sql").getContentAsString(StandardCharsets.UTF_8);
+        ResourceDatabasePopulator populator = new ResourceDatabasePopulator(new ByteArrayResource(sql.getBytes(StandardCharsets.UTF_8)));
+        populator.setSqlScriptEncoding("UTF-8");
+        populator.execute(fx.jdbc.getDataSource());
+        assertEquals(0, fx.jdbc.queryForObject("SELECT COUNT(*) FROM poetry_schema_version WHERE version_no=121", Integer.class));
+        assertThrows(Exception.class, () -> fx.jdbc.queryForObject("SELECT COUNT(*) FROM poetry_dispute_group", Integer.class));
+        assertThrows(Exception.class, () -> fx.jdbc.queryForObject("SELECT COUNT(*) FROM poetry_alias", Integer.class));
+        assertThrows(Exception.class, () -> fx.jdbc.queryForObject("SELECT evidence_kind FROM poetry_citation LIMIT 1", String.class));
+        assertEquals(1, fx.jdbc.queryForObject("SELECT COUNT(*) FROM poetry_schema_version WHERE version_no=9", Integer.class), "earlier ledger rows stay");
     }
 
     // ------------------------------------------------------------------ Jackson

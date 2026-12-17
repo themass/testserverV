@@ -86,3 +86,26 @@ game:
     minIntervalMs: 60000
 
 
+
+# ---------------------------------------------------------------------------
+# Google Play 订阅（App 内购）。本工程无 Nacos，改这里 → 重新打包 → 重启即生效。
+# enabled 是总开关：false 时 /api/user/subscription/status.json 返回 enabled=false，
+# App 隐藏订阅入口，verify 接口直接拒绝 —— 出问题不发改版就能下线。
+# productId 必须与 Play Console → 商品 → 订阅 里的「商品 ID」逐字一致。
+# Google 服务账号 JSON 的路径写在服务器上的 secrets.properties（google.play.serviceAccountFile），
+# 该服务账号需在 Play Console「设置 → API 访问权限」被授予「查看财务数据」。
+# ---------------------------------------------------------------------------
+subscription:
+  enabled: false
+  packageName: com.openapi.ks.free1
+  # RTDN 回调鉴权：Play 推送地址带 ?key=<这里填的值>，一致才处理；留空则不校验。
+  rtdnKey:
+  plans:
+    - productId: vip_monthly
+      title: VIP 月付
+      desc: 自动续费，可随时取消
+      level: 1
+    - productId: vip_yearly
+      title: VIP 年付
+      desc: 自动续费，可随时取消
+      level: 1

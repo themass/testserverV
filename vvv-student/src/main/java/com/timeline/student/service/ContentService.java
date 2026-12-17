@@ -76,9 +76,14 @@ public class ContentService {
 
     /* ---------- works ---------- */
 
-    public List<WorkCard> works() {
+    public List<WorkCard> works() { return works(PAGE, 0); }
+
+    /** Optional limit/offset keep the original list response shape; default is the historical first 100. */
+    public List<WorkCard> works(int limit, int offset) {
+        if (limit < 1 || limit > PAGE || offset < 0 || offset > 1_000_000)
+            throw new BadRequest("limit must be 1..100; offset must be 0..1000000");
         Set<String> withLesson = Set.copyOf(mapper.lessonWorkIds());
-        return catalog.contents("WORK", PAGE, 0).items().stream().map(c -> new WorkCard(c.id(), c.title(),
+        return catalog.contents("WORK", limit, offset).items().stream().map(c -> new WorkCard(c.id(), c.title(),
             c.summary(), c.startYear(), c.endYear(), c.timePrecision(), withLesson.contains(c.id()))).toList();
     }
 

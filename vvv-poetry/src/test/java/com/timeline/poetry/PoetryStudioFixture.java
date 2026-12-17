@@ -84,6 +84,7 @@ final class PoetryStudioFixture {
         script(ds, "db/poetry/V007__agent_domain_audit.sql", false);
         script(ds, "db/poetry-test/V008_h2_equivalent.sql", false);
         script(ds, "db/poetry/V009__studio_governance.sql", false);
+        script(ds, "db/poetry/V121__minimal_structure.sql", false);
         this.ds = ds;
         jdbc = new JdbcTemplate(ds);
 

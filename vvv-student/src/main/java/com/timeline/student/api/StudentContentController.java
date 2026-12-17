@@ -42,7 +42,10 @@ public class StudentContentController {
     public Response<Overview> overview() { return Response.ok(content.overview()); }
 
     @GetMapping("/works")
-    public Response<List<WorkCard>> works() { return Response.ok(content.works()); }
+    public Response<List<WorkCard>> works(@RequestParam(defaultValue = "100") int limit,
+                                          @RequestParam(defaultValue = "0") int offset) {
+        return Response.ok(content.works(limit, offset));
+    }
 
     @GetMapping("/works/{workId}")
     public Response<WorkCard> work(@PathVariable String workId) { return Response.ok(content.work(workId)); }

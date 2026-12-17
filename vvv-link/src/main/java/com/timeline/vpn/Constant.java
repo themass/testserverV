@@ -88,6 +88,16 @@ public class Constant {
         public static final String RAD_GROUP_REG = "VPN_REG";
         public static final String RAD_GROUP_VIP = "VPN_VIP";
     }
+    /** Google Play subscriptionsv2 的 subscriptionState 取值（原样字符串，比较用）。 */
+    public static class SubscriptionState {
+        public static final String ACTIVE = "SUBSCRIPTION_STATE_ACTIVE";
+        public static final String IN_GRACE_PERIOD = "SUBSCRIPTION_STATE_IN_GRACE_PERIOD";
+        public static final String ON_HOLD = "SUBSCRIPTION_STATE_ON_HOLD";
+        public static final String PAUSED = "SUBSCRIPTION_STATE_PAUSED";
+        public static final String CANCELED = "SUBSCRIPTION_STATE_CANCELED";
+        public static final String EXPIRED = "SUBSCRIPTION_STATE_EXPIRED";
+        public static final String PENDING = "SUBSCRIPTION_STATE_PENDING";
+    }
     //福利级别 未注册，注册，vip
     public static class RecommendType {
         public static final int TYPE_OTHER = 0;

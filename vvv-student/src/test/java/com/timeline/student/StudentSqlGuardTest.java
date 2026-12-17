@@ -51,6 +51,19 @@ class StudentSqlGuardTest {
         assertTrue(selectOf(StudentContentMapper.class, "publishedBundleCount").contains("bundle_hash IS NOT NULL"));
     }
 
+    @Test void latestLessonOrdersBySemanticVersionSegmentsNotInetAton() {
+        String sql = selectOf(StudentContentMapper.class, "latestLesson");
+        assertFalse(sql.contains("INET_ATON"), "INET_ATON misreads semantic versions such as 0.1.0-sample");
+        assertTrue(sql.contains("SUBSTRING_INDEX(sc.script_version,'.',1)"));
+        assertTrue(sql.contains("ORDER BY CAST(SUBSTRING_INDEX(sc.script_version,'.',1) AS UNSIGNED) DESC"));
+    }
+
+    @Test void annotationQueryCarriesClaimKindAndCertainty() {
+        String sql = selectOf(StudentContentMapper.class, "annotations");
+        assertTrue(sql.contains("cl.claim_kind"));
+        assertTrue(sql.contains("cl.certainty"));
+    }
+
     @Test void deviceMapperNeverReferencesTheContentBase() {
         for (Method m : StudentDeviceMapper.class.getDeclaredMethods()) {
             StringBuilder sql = new StringBuilder();

@@ -142,9 +142,16 @@ erDiagram
 | `poetry_theme` / `poetry_theme_item` | 主题线 + 成员（V003） | 成员有 ordinal 与角色 ANCHOR/MEMBER/CONTEXT；发布需 ≥2 个已发布成员 | 1 条草稿线（安史之乱）+ 4 成员 |
 | `poetry_coverage` | 覆盖声明（V003） | 时间轴返回它，而不是 Java 里写死一句话 | 3 条（PARTIAL×2、PLANNED×1） |
 | `poetry_review_log` | 审核历史（V003） | **追加式**，永不 UPDATE/DELETE | 7 条 |
-| `poetry_schema_version` | 脚本版本记录 | 手工 INSERT，无自动迁移器 | 4 条 |
+| `poetry_dispute_group` / `poetry_dispute_member` | 两说并存/争议组（V121） | 成员 claim 须同主体同属性；`OPEN` 组不得当定论；`ADOPTED` 的采用说须与 `claim_selection` 一致；C11 审计 | 1 OPEN 组（春望系年 757/758） |
+| `poetry_claim_time` | `time.span` 说法的结构化区间（V121） | 无 0 年、起≤止、`EXACT` 时首尾相等、`UNKNOWN` 确定性不得有行；被采用时与 `poetry_content` 时间字段一致；C11 审计 | 空（回填待后续迁移） |
+| `poetry_alias` | 别名/异名/古名（V121） | 每实体同 kind 同规范文本唯一；同实体仅 1 个 primary；claim 主体须一致；C11 审计 | 空 |
+| `poetry_source_snapshot` | 来源快照/存档定位（V121） | 同 source+kind+sha256 唯一；sha256 64 位小写 hex；C11 审计 | 空 |
+| `poetry_work_variant` | 作品异文/异读（V121） | base_version 须属于同 work；line_seq 须存在于 base_version；来源必须有；C11 审计 | 空 |
+| `poetry_schema_version` | 脚本版本记录 | 手工 INSERT，无自动迁移器 | 随迁移追加 |
 
 V003 同时给既有表加了列：`poetry_background.body_text`（取代 `primary_text/middle_text`）与 `audience`；`poetry_source.source_kind/reliability`；`poetry_place.parent_id`（古今层级，结构已就位、数据待录）。
+
+V121 新增/变更：新增上表 6 张结构表；`poetry_citation.snapshot_id`（可空，指向 `poetry_source_snapshot.id`，且快照的 `source_id` 须与 citation 一致）、`poetry_citation.evidence_kind`（默认 `DIRECT`）、`poetry_source.canonical_key`（可空、唯一索引，用于来源去重）；并写入《春望》系年 `OPEN` 争议组（757=SUPPORT、758=ALTERNATIVE）。审计项由 156 增至 194（新增 C11 组 38 项）。
 
 ## 4. 枚举词表（无 DB 约束，核查 SQL 的 C7 项负责发现越界）
 
@@ -161,11 +168,17 @@ V003 同时给既有表加了列：`poetry_background.body_text`（取代 `prima
 | `audience` | PRIMARY, JUNIOR, SENIOR | 学段（annotation 必填；background 发布时必填） |
 | `layer` | SCENE, CITY, WORLD, PERSON | 四层处境：眼前 / 这座城 / 这个天下 / 这个人 |
 | `annotation_kind` | WORD, PHRASE, ALLUSION, IMAGE, RHYME, OTHER | 意象与音韵先用注释承载，不另立表 |
-| `source_kind` | OFFICIAL_HISTORY, YEAR_BOOK, ANTHOLOGY, TEXTBOOK, MODERN_STUDY, DIGITIZED_TEXT, ONLINE_ENTRY, OTHER | 审核分级用；可空，但空就不能 VERIFIED |
+| `source_kind` | OFFICIAL_HISTORY, YEAR_BOOK, ANTHOLOGY, ANTHOLOGY_PAGE, POETRY_COLLECTION, POETRY_COLLECTION_VOL, TEXTBOOK, MODERN_STUDY, DIGITIZED_TEXT, ONLINE_ENTRY, OTHER | 审核分级用；可空，但空就不能 VERIFIED（选本页/全唐詩卷页由 V077、V081–V120 引入） |
 | `reliability` | HIGH, MEDIUM, LOW, UNKNOWN | 编者分级判断，不等于已核查 |
 | `coverage_kind` | FULL, PARTIAL, PLANNED | FULL 只在真的录全时才允许 |
 | `item_role`（theme_item） | ANCHOR, MEMBER, CONTEXT | 一条线需要一个锚点 |
 | `decision`（review_log） | SUBMITTED, CHANGES_REQUESTED, APPROVED, REJECTED, PUBLISHED, RETRACTED, REOPENED | 追加式审核轨迹 |
+| `state`（dispute_group） | OPEN, ADOPTED, CLOSED | 两说并存/已裁决/已关闭（V121） |
+| `stance`（dispute_member） | SUPPORT, ALTERNATIVE, REJECTED | 成员在争议组中的立场（V121） |
+| `alias_kind` | COURTESY, ART_NAME, PSEUDONYM, POSTHUMOUS, TEMPLE, FORMER_NAME, MODERN_NAME, VARIANT, OTHER | 别名类型（V121） |
+| `snapshot_kind` | PAGE, SCAN, EDITION, OTHER | 来源快照类型（V121） |
+| `evidence_kind`（citation） | DIRECT, INFERRED, DIGITAL_SNAPSHOT | 直接引文/推断/数字快照（V121，默认 DIRECT） |
+| `variant_kind` | VARIANT_TEXT, ALTERNATIVE_READING, ORTHOGRAPHIC, OMITTED_LINE, LINE_ORDER, OTHER | 异文类型（V121） |
 
 词表有**三处**表达：`Vocabulary.java`、`audit_integrity_checks.sql`（C7 项）、本页。启动自检会读 classpath 上的核查 SQL 比对词表，漂移会打 WARN。
 

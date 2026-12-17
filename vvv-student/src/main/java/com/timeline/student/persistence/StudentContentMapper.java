@@ -16,12 +16,17 @@ import static com.timeline.student.persistence.StudentSql.*;
 public interface StudentContentMapper {
 
     /** Highest-versioned published script of a work that has a compiled bundle.
-     *  script_version is the product fact; compiled_at only breaks ties (publish provenance, not recency). */
+     *  script_version is the product fact; compare its numeric major.minor.patch segments (so "0.10.0" > "0.9.0"
+     *  and a suffix like "0.1.0-sample" still parses as 0.1.0). INET_ATON would read a suffixed version as 0 and
+     *  silently fall back to compiled_at. revision/compiled_at only break ties. */
     @Select("SELECT sc.id, sc.script_version, sc.schema_version, sc.work_id, sc.text_version_id, sc.bundle_hash, "
         + "sc.coverage_notice FROM poetry_script sc WHERE " + PUBLIC_SCRIPT + " AND sc.work_id=#{workId} "
         + "AND EXISTS (SELECT 1 FROM poetry_text_version v JOIN poetry_source s ON s.id=v.source_id "
         + "WHERE v.id=sc.text_version_id AND v.work_id=sc.work_id AND " + PUBLIC_VERSION + ") "
-        + "ORDER BY INET_ATON(sc.script_version) DESC, sc.compiled_at DESC LIMIT 1")
+        + "ORDER BY CAST(SUBSTRING_INDEX(sc.script_version,'.',1) AS UNSIGNED) DESC, "
+        + "CAST(SUBSTRING_INDEX(SUBSTRING_INDEX(sc.script_version,'.',2),'.',-1) AS UNSIGNED) DESC, "
+        + "CAST(SUBSTRING_INDEX(SUBSTRING_INDEX(sc.script_version,'.',3),'.',-1) AS UNSIGNED) DESC, "
+        + "sc.revision DESC, sc.compiled_at DESC LIMIT 1")
     LessonEntry latestLesson(@Param("workId") String workId);
 
     /** Work ids that have at least one servable lesson; used to mark timeline cards and the home page. */
@@ -33,7 +38,8 @@ public interface StudentContentMapper {
     int publishedBundleCount(@Param("hash") String hash);
 
     /** Published annotations of a published text version, each backed by a public claim. */
-    @Select("SELECT a.id, a.line_seq, a.annotation_kind, a.content, a.claim_id FROM poetry_annotation a "
+    @Select("SELECT a.id, a.line_seq, a.annotation_kind, a.content, a.claim_id, cl.claim_kind, cl.certainty "
+        + "FROM poetry_annotation a "
         + "JOIN poetry_text_version v ON v.id=a.version_id "
         + "JOIN poetry_source s ON s.id=v.source_id "
         + "JOIN poetry_content w ON w.id=v.work_id "
