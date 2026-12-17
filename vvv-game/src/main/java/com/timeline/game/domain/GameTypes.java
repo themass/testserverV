@@ -5,8 +5,8 @@ import java.util.List;
 /**
  * 对局视图与结果类型（TS packages/shared/src/types.ts 的引擎相关部分直译）。
  *
- * 硬约束（spec §八）：对方飞机的机头坐标任何时刻都不得下发到对手——
- * 因此所有"对手视角"类型（OtherPlayerView）里不允许出现 planes。
+ * 硬约束（spec §八）：对局进行中，对方飞机的机头坐标不得下发到对手。
+ * 仅在 phase == FINISHED 的终局快照里，通过 revealedPlanes 揭示对手布局供复盘。
  */
 public final class GameTypes {
 
@@ -34,9 +34,15 @@ public final class GameTypes {
                           List<TargetShot> shots, List<IncomingShot> incoming,
                           boolean submitted, Rules.Cell pendingShot) {}
 
-    /** 他人视角：刻意没有 planes（隐私红线）。 */
+    /** 他人视角：进行中 revealedPlanes 恒为空；仅 FINISHED 终局复盘时下发对手机头坐标。 */
     public record OtherPlayerView(String playerId, boolean connected, boolean alive,
-                                  int planesDestroyed, boolean submitted) {}
+                                  int planesDestroyed, boolean submitted,
+                                  List<Rules.Cell> revealedPlanes) {
+        public OtherPlayerView(String playerId, boolean connected, boolean alive,
+                               int planesDestroyed, boolean submitted) {
+            this(playerId, connected, alive, planesDestroyed, submitted, List.of());
+        }
+    }
 
     /**
      * 引擎对单个玩家渲染的对局快照。

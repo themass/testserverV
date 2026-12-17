@@ -305,6 +305,11 @@ public final class DuelEngine implements Engine {
 
     // ---------------------------------------------------------------- 视图
 
+    private List<Rules.Cell> revealed(String playerId) {
+        List<Rules.Cell> planes = placing.planesOf(playerId);
+        return planes == null ? List.of() : List.copyOf(planes);
+    }
+
     @Override
     public GameTypes.GameView view(String playerId) {
         PlayerState you = players.get(playerId);
@@ -321,6 +326,7 @@ public final class DuelEngine implements Engine {
                 List.copyOf(you.shots.values()), List.copyOf(you.incoming),
                 // 轮流制没有「本轮已提交」：一炮即结算（评审 M1）
                 false, null),
-            List.of(new GameTypes.OtherPlayerView(opp.playerId, opp.connected, alive.test(opp), opp.destroyed.size(), false)));
+            List.of(new GameTypes.OtherPlayerView(opp.playerId, opp.connected, alive.test(opp), opp.destroyed.size(), false,
+                phase == GameTypes.GamePhase.FINISHED ? revealed(opp.playerId) : List.of())));
     }
 }

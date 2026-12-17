@@ -966,6 +966,8 @@ public final class GameHub implements GameCommandSink {
         }
         // P3 计分（spec §21.2）：结算放在投递之后、sync 之前——留下的人此刻还挂在归属表上
         if (ended) {
+            // 终局私有快照：附带 FINISHED 才揭示的对手布局，客户端据此复盘后再看结算
+            for (String id : table.humanMembers()) deliverSnapshot(table, id);
             // 逐发明细随 settle 抢占落库（game_shot，V002）：本局缓冲整体交给结算，
             // 抢占失败（重放）也丢弃——对端节点赢抢占时带的是它自己的完整缓冲。
             List<GameSettlementService.ShotRecord> shots = pendingShots.remove(table.roomCode());

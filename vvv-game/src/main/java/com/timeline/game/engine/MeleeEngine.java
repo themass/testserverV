@@ -357,8 +357,13 @@ public final class MeleeEngine implements Engine {
         for (String id : playerIds) {
             if (id.equals(playerId)) continue;
             PlayerState p = players.get(id);
+            List<Rules.Cell> revealed = List.of();
+            if (phase == GameTypes.GamePhase.FINISHED) {
+                List<Rules.Cell> planes = placing.planesOf(id);
+                revealed = planes == null ? List.of() : List.copyOf(planes);
+            }
             others.add(new GameTypes.OtherPlayerView(id, p.connected, p.eliminatedRound == null,
-                p.destroyed.size(), phase == GameTypes.GamePhase.PLAYING && p.pending != null));
+                p.destroyed.size(), phase == GameTypes.GamePhase.PLAYING && p.pending != null, revealed));
         }
         return new GameTypes.GameView(
             GameTypes.Mode.MELEE, phase, deadlineAt(), null, round > 0 ? round : null,

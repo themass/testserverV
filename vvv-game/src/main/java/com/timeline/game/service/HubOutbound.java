@@ -110,6 +110,9 @@ public final class HubOutbound {
             on.put("alive", o.alive());
             on.put("planesDestroyed", o.planesDestroyed());
             on.put("submitted", o.submitted());
+            if (o.revealedPlanes() != null && !o.revealedPlanes().isEmpty()) {
+                on.set("revealedPlanes", cellsNode(mapper, o.revealedPlanes()));
+            }
         }
         return node;
     }

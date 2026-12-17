@@ -16,7 +16,9 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.function.BiFunction;
 import java.util.function.DoubleSupplier;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Map;
 
 /**
  * 牌桌：座位、准备、房主、规则与续局生命周期（TS table.ts 直译；spec §2）。
@@ -114,6 +116,8 @@ public class Table {
     private GameTypes.TablePhase phase = GameTypes.TablePhase.WAITING;
     private boolean closed = false;
     private Engine engine = null;
+    /** 刚结束那局的最终视图（含 FINISHED 才揭示的对手布局），等待下一局开始前用于复盘快照。 */
+    private Map<String, GameTypes.GameView> finalViews = Map.of();
     private String hostId = null;
     private GameTypes.TableResult lastResult = null;
     private int gamesPlayed = 0;
@@ -428,7 +432,8 @@ public class Table {
      * game 为 null 表示桌上没有在进行的对局（等待期）。
      */
     public TableSnapshot snapshotFor(String playerId) {
-        return new TableSnapshot(view(), engine != null ? engine.view(playerId) : null);
+        if (engine != null) return new TableSnapshot(view(), engine.view(playerId));
+        return new TableSnapshot(view(), finalViews.get(playerId));
     }
 
     /**
@@ -599,6 +604,7 @@ public class Table {
         List<Seat> seatsSnapshot = seated();
         resetReady();
         this.lastResult = null;
+        this.finalViews = Map.of();
         List<String> bots = new ArrayList<>();
         List<String> playerIds = new ArrayList<>();
         for (Seat s : seatsSnapshot) {
@@ -718,6 +724,9 @@ public class Table {
         // close()/release() 可能在本轮就把座位清空（match 桌有人离开即关桌），
         // 所以此刻就把还坐在桌边的真人快照下来，交给 Hub 计分
         this.lastHumans = humanMembers();
+        Map<String, GameTypes.GameView> finalViews = new HashMap<>();
+        for (Seat seat : seated()) finalViews.put(seat.playerId, e.view(seat.playerId));
+        this.finalViews = Map.copyOf(finalViews);
         this.engine = null;
         this.phase = GameTypes.TablePhase.WAITING;
         this.gamesPlayed++;
