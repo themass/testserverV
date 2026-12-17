@@ -28,7 +28,8 @@ public enum GameCmd {
     COIN_AD_REWARD("coin.adReward"),
     AD_START("ad.start"),
     CAMPAIGN_START("campaign.start"),
-    CAMPAIGN_STATE("campaign.state");
+    CAMPAIGN_STATE("campaign.state"),
+    SOCIAL_SEND("social.send");
 
     public final String wire;
 

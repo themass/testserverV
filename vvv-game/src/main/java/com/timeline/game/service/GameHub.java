@@ -20,7 +20,9 @@ import com.timeline.game.protocol.GameErrorCode;
 import com.timeline.game.protocol.GameEvt;
 
 import java.security.SecureRandom;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Deque;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -98,6 +100,14 @@ public final class GameHub implements GameCommandSink {
     private final Map<String, HubOutbound.Booked> ticketByTable = new HashMap<>();
     /** 门票账目幂等键的单调序号（评审 #1）：同一毫秒多笔账互不吞并。 */
     private long ticketSeq = 0;
+
+    // ------------------------------------------------ 局内社交（2026-12-17）
+    /** playerId → (entryId → 上次发送时刻)：按条目冷却，跨重连保留。 */
+    private final Map<String, Map<String, Long>> socialEntryLast = new HashMap<>();
+    /** playerId → 滑动窗口内的发送时刻（全局 6 次/60s）。 */
+    private final Map<String, Deque<Long>> socialWindow = new HashMap<>();
+    /** 事件 id 单调序号（同一毫秒多事件不撞）。 */
+    private long socialSeq = 0;
 
     // ------------------------------------------------ 结算接线
     /** roomCode → Hub 侧局数计数：与 Table.gamesPlayed 同步，用于开局 recordStart 的幂等 id。 */
@@ -504,6 +514,7 @@ public final class GameHub implements GameCommandSink {
                 send(session, GameEvt.CAMPAIGN_STATE, in.seq(), campaignStateNode(session.userId));
             }
             case GAME_ITEM -> error(session, in.seq(), GameErrorCode.UNSUPPORTED, "道具未开放");
+            case SOCIAL_SEND -> socialSend(session, in, data, table, now);
             default -> {
                 // 其余全部要求有桌
                 if (table == null) { error(session, in.seq(), GameErrorCode.NOT_IN_ROOM, "不在房间中"); return; }
@@ -549,6 +560,90 @@ public final class GameHub implements GameCommandSink {
                 }
             }
         }
+    }
+
+    // ============================================================ 局内社交（2026-12-17）
+
+    /** 快捷消息/互动：只做目录、目标、冷却与频率校验，然后同桌真人广播；不触碰引擎与快照。 */
+    private void socialSend(Session session, GameEnvelopeCodec.Inbound in, JsonNode data,
+                            Table table, long now) {
+        String playerId = session.playerId;
+        JsonNode entryNode = data.get("entryId");
+        if (entryNode == null || !entryNode.isTextual() || entryNode.asText().isEmpty()
+            || entryNode.asText().length() > 64) {
+            error(session, in.seq(), GameErrorCode.BAD_SHAPE, "entryId 形状非法");
+            return;
+        }
+        SocialCatalog.Entry entry = SocialCatalog.find(entryNode.asText());
+        if (entry == null) {
+            error(session, in.seq(), GameErrorCode.SOCIAL_UNKNOWN_ENTRY, "没有这个互动");
+            return;
+        }
+        if (table == null || table.closed()) {
+            error(session, in.seq(), GameErrorCode.NOT_IN_ROOM, "不在房间中");
+            return;
+        }
+        String targetId = null;
+        if ("single".equals(entry.targetMode())) {
+            JsonNode targetNode = data.get("targetId");
+            if (targetNode == null || targetNode.isNull()
+                || (targetNode.isTextual() && targetNode.asText().isEmpty())) {
+                error(session, in.seq(), GameErrorCode.SOCIAL_TARGET_REQUIRED, "请选择一个目标");
+                return;
+            }
+            if (!targetNode.isTextual() || targetNode.asText().length() > 64) {
+                error(session, in.seq(), GameErrorCode.BAD_SHAPE, "targetId 形状非法");
+                return;
+            }
+            targetId = targetNode.asText();
+            if (targetId.equals(playerId) || !validSocialTarget(table, targetId)) {
+                error(session, in.seq(), GameErrorCode.SOCIAL_TARGET_MISSING, "目标玩家不在桌上");
+                return;
+            }
+        }
+        Map<String, Long> lastByEntry = socialEntryLast.computeIfAbsent(playerId, k -> new HashMap<>());
+        Long lastAt = lastByEntry.get(entry.entryId());
+        if (lastAt != null && now - lastAt < entry.cooldownMs()) {
+            error(session, in.seq(), GameErrorCode.SOCIAL_COOLDOWN, "这个互动还在冷却中");
+            return;
+        }
+        Deque<Long> window = socialWindow.computeIfAbsent(playerId, k -> new ArrayDeque<>());
+        while (!window.isEmpty() && now - window.peekFirst() >= SocialCatalog.RATE_WINDOW_MS) {
+            window.pollFirst();
+        }
+        if (window.size() >= SocialCatalog.RATE_LIMIT) {
+            error(session, in.seq(), GameErrorCode.SOCIAL_RATE_LIMITED, "互动太频繁了，歇一会儿");
+            return;
+        }
+        // 校验全部通过才记账，失败请求不消耗冷却/配额
+        lastByEntry.put(entry.entryId(), now);
+        window.addLast(now);
+
+        ObjectNode out = mapper.createObjectNode();
+        out.put("eventId", "se_" + now + "_" + (++socialSeq));
+        out.put("tableId", table.tableId());
+        out.put("fromPlayerId", playerId);
+        out.put("entryId", entry.entryId());
+        out.put("kind", entry.kind());
+        out.put("tone", entry.tone());
+        var targets = out.putArray("targetIds");
+        if (targetId != null) targets.add(targetId);
+        out.put("at", now);
+        out.put("durationMs", entry.durationMs());
+        out.put("variant", entry.variant());
+        for (String member : table.humanMembers()) {
+            sendToPlayer(member, GameEvt.SOCIAL_EVENT, null, out);
+        }
+    }
+
+    /** 目标必须是本桌未离开且在线/可被选中的座位（电脑座位允许作为本地演出目标）。 */
+    private static boolean validSocialTarget(Table table, String targetId) {
+        for (GameTypes.SeatView seat : table.view().seats()) {
+            if (seat == null || seat.playerId() == null || !seat.playerId().equals(targetId)) continue;
+            if (!seat.bot() && !seat.connected()) return false;
+            return true;
+        }
+        return false;
     }
 
     // ============================================================ 加入路径（RF#5：失败不赶人）

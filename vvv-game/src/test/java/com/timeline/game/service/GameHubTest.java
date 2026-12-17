@@ -819,6 +819,99 @@ class GameHubTest {
         assertError("s1", "UNSUPPORTED"); // 道具未开放；坏输入保活不断连
     }
 
+    // ================================================================ 局内社交（social.send）
+
+    @Test
+    void 社交事件广播给同桌在线真人且不修改对局快照() {
+        connect("s1", 10, null);
+        connect("s2", 20, null);
+        createRoom("s1", 2, false);
+        send("s2", "room.join", "{\"roomCode\":\"" + roomCodeOf("s1") + "\"}");
+        send("s1", "social.send", "{\"entryId\":\"quick.hurry\"}");
+        for (String sid : List.of("s1", "s2")) {
+            JsonNode ev = last(sid, "social.event");
+            assertNotNull(ev, sid + " 应收到 social.event");
+            JsonNode d = ev.path("data");
+            assertEquals("quick.hurry", d.path("entryId").asText());
+            assertEquals("quick_message", d.path("kind").asText());
+            assertEquals("teasing", d.path("tone").asText());
+            assertEquals("10", d.path("fromPlayerId").asText());
+            assertEquals(0, d.path("targetIds").size());
+            assertEquals(2200, d.path("durationMs").asInt());
+            assertEquals("bubble_v1", d.path("variant").asText());
+            assertTrue(d.path("eventId").asText().startsWith("se_"));
+            assertEquals(clock.get(), d.path("at").asLong());
+        }
+        assertEquals(0, count("s1", "game.shot"));
+        assertTrue(count("s1", "table.state") >= 2);
+    }
+
+    @Test
+    void 社交目标与错误码校验() {
+        connect("s1", 10, null);
+        connect("s2", 20, null);
+        createRoom("s1", 3, false);
+        send("s2", "room.join", "{\"roomCode\":\"" + roomCodeOf("s1") + "\"}");
+        send("s1", "social.send", "{\"entryId\":\"quick.hurry\"}");
+        send("s1", "social.send", "{\"entryId\":\"interaction.rock\"}");
+        assertError("s1", "SOCIAL_TARGET_REQUIRED");
+        send("s1", "social.send", "{\"entryId\":\"interaction.rock\",\"targetId\":\"10\"}");
+        assertError("s1", "SOCIAL_TARGET_MISSING");
+        send("s1", "social.send", "{\"entryId\":\"interaction.rock\",\"targetId\":\"999\"}");
+        assertError("s1", "SOCIAL_TARGET_MISSING");
+        send("s1", "social.send", "{\"entryId\":\"interaction.nope\",\"targetId\":\"20\"}");
+        assertError("s1", "SOCIAL_UNKNOWN_ENTRY");
+        send("s1", "social.send", "{\"entryId\":\"interaction.rock\",\"targetId\":\"20\"}");
+        JsonNode ev = last("s2", "social.event");
+        assertEquals("interaction", ev.path("data").path("kind").asText());
+        assertEquals("20", ev.path("data").path("targetIds").get(0).asText());
+        assertEquals("rock_v1", ev.path("data").path("variant").asText());
+        // 电脑座位可作目标（练习桌）
+        send("s2", "practice.create", "{\"preset\":\"standard\",\"capacity\":2}");
+        JsonNode seat = tableOf("s2").path("seats").get(1);
+        String botId = seat.path("playerId").asText();
+        send("s2", "social.send", "{\"entryId\":\"interaction.water\",\"targetId\":\"" + botId + "\"}");
+        assertEquals("water_v1", last("s2", "social.event").path("data").path("variant").asText());
+    }
+
+    @Test
+    void 社交冷却与全局限流() {
+        connect("s1", 10, null);
+        createRoom("s1", 2, false);
+        send("s1", "social.send", "{\"entryId\":\"quick.hurry\"}");
+        assertEquals(1, count("s1", "social.event"));
+        send("s1", "social.send", "{\"entryId\":\"quick.hurry\"}");
+        assertError("s1", "SOCIAL_COOLDOWN");
+        clock.addAndGet(1500);
+        // 不同条目不受条目冷却影响
+        send("s1", "social.send", "{\"entryId\":\"quick.nice_shot\"}");
+        assertEquals(2, count("s1", "social.event"));
+        // 连续发完 6 次后全局限流（每次用不同条目，且每次推进 2 秒避开条目冷却）
+        for (String id : List.of("quick.almost", "quick.thinking", "quick.good_game", "quick.rematch")) {
+            clock.addAndGet(2000);
+            send("s1", "social.send", "{\"entryId\":\"" + id + "\"}");
+        }
+        assertEquals(6, count("s1", "social.event"));
+        clock.addAndGet(2000);
+        send("s1", "social.send", "{\"entryId\":\"quick.good_luck\"}");
+        assertError("s1", "SOCIAL_RATE_LIMITED");
+        // 窗口滑过后恢复
+        clock.addAndGet(60_000);
+        hub.tick(clock.get());
+        send("s1", "social.send", "{\"entryId\":\"quick.good_luck\"}");
+        assertEquals(7, count("s1", "social.event"));
+    }
+
+    @Test
+    void 不在房间社交回NOT_IN_ROOM且不消耗冷却() {
+        connect("s1", 10, null);
+        send("s1", "social.send", "{\"entryId\":\"quick.hurry\"}");
+        assertError("s1", "NOT_IN_ROOM");
+        createRoom("s1", 2, false);
+        send("s1", "social.send", "{\"entryId\":\"quick.hurry\"}");
+        assertEquals(1, count("s1", "social.event"));
+    }
+
     // ================================================================ 公开列表加入（joinListed）
 
     @Test

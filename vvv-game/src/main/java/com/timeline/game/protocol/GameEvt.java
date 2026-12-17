@@ -29,6 +29,7 @@ public enum GameEvt {
     COINS_LEDGER("coins.ledger"),
     AD_CHALLENGE("ad.challenge"),
     CAMPAIGN_STATE("campaign.state"),
+    SOCIAL_EVENT("social.event"),
     ERROR("error");
 
     public final String wire;
