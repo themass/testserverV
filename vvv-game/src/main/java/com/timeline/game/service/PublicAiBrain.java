@@ -173,7 +173,9 @@ public final class PublicAiBrain {
                 : 2 * headP + entropy(headP) + entropy(bodyP) + entropy(Math.max(0, 1 - headP - bodyP));
             ranked.add(new Scored(cell, score));
         }
-        ranked.sort(Comparator.comparingDouble(Scored::score).reversed());
+        // Retain row-major order for tiny cross-runtime entropy differences.
+        ranked.sort(Comparator.comparingLong((Scored s) ->
+            Math.round(s.score() * 10_000_000_000L)).reversed());
         List<Scored> scored = ranked;
         if (difficulty == Difficulty.OVERLORD && !samples.isEmpty() && !expired.getAsBoolean()) {
             List<Scored> refined = new ArrayList<>();
