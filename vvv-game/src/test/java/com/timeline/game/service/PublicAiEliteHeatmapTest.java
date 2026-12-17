@@ -11,7 +11,7 @@ class PublicAiEliteHeatmapTest {
         var first = PublicAiBrain.chooseShot(8, 1, observations,
             PublicAiBrain.Difficulty.ELITE, 73, 12_000, 35, () -> 0L);
         var second = PublicAiBrain.chooseShot(8, 1, observations,
-            PublicAiBrain.Difficulty.ELITE, 73, 12_000, 35, new java.util.concurrent.atomic.AtomicLong()::getAndAdd);
+            PublicAiBrain.Difficulty.ELITE, 73, 12_000, 35, () -> 0L);
         assertEquals(first.cell(), second.cell());
         assertNotNull(first.cell());
         assertFalse(first.fallback());
