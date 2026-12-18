@@ -91,21 +91,21 @@ class BotBrainTest {
 
     @Test
     void 角上一格是机身_唯一候选机头_高手必打() {
-        // TS it('角上一格是机身 → 唯一候选机头 (1,1)，高手必打')
-        assertEquals(cell(1, 1),
+        // 机头在机鼻：机身 (0,0) 唯一候选机头 (0,1)
+        assertEquals(cell(0, 1),
             BotBrain.chooseShot(corner(), R10, Ruleset.PresetId.EXPERT, Mulberry32.of(1)));
     }
 
     @Test
     void 未命中格排除候选_只留一个候选() {
-        // TS it('未命中格排除候选：机身 (4,4) + 周围未命中只留一个候选 (5,5)')
+        // 机身 (4,4) + 周围未命中只留一个候选机头 (2,4)
         GameTypes.GameView v = viewWith(R10, List.of(
-            body("b", 4, 4), miss("b", 3, 3), miss("b", 3, 4), miss("b", 3, 5),
-            miss("b", 4, 3), miss("b", 5, 3)), List.of(OtherSpec.of("b")));
+            body("b", 4, 4), miss("b", 2, 2), miss("b", 2, 6), miss("b", 5, 3),
+            miss("b", 4, 2), miss("b", 5, 5), miss("b", 3, 6)), List.of(OtherSpec.of("b")));
         BotBrain.OpponentModel m = BotBrain.opponentModel(v.you().shots(), 0, R10);
         assertEquals(1, m.active().size());
-        assertEquals(List.of(cell(5, 5)), m.active().get(0).candidates());
-        assertEquals(cell(5, 5),
+        assertEquals(List.of(cell(2, 4)), m.active().get(0).candidates());
+        assertEquals(cell(2, 4),
             BotBrain.chooseShot(v, R10, Ruleset.PresetId.EXPERT, Mulberry32.of(7)));
     }
 
@@ -132,27 +132,27 @@ class BotBrainTest {
         Map<String, Double> s = BotBrain.scoreCells(corner(), R10);
         assertFalse(s.containsKey("0,0"));
         assertEquals(99, s.size());
-        assertEquals(1 + BotBrain.PART_WEIGHT * 1, s.get("1,1"), 1e-9);
+        assertEquals(1 + BotBrain.PART_WEIGHT * 1, s.get("0,1"), 1e-9);
     }
 
     @Test
     void 混战求和_同时是两个对手候选的格子优先() {
         // TS it('混战求和：同时是 b、c 候选机头的格子优先于只是 b 的候选')
-        List<GameTypes.TargetShot> shots = List.of(body("b", 0, 1), body("c", 0, 3));
+        List<GameTypes.TargetShot> shots = List.of(body("b", 0, 2), body("c", 0, 4));
         GameTypes.GameView onlyB = viewWith(R10, shots, List.of(OtherSpec.of("b")));
         GameTypes.GameView both = viewWith(R10, shots, List.of(OtherSpec.of("b"), OtherSpec.of("c")));
         Map<String, Double> sb = BotBrain.scoreCells(onlyB, R10);
-        assertEquals(sb.get("1,1"), sb.get("1,2"), 1e-9); // 只看 b：打平
+        assertEquals(sb.get("0,1"), sb.get("0,3"), 1e-9); // 只看 b：打平
         Map<String, Double> s = BotBrain.scoreCells(both, R10);
-        assertTrue(s.get("1,2") > s.get("1,1"), "1,2 应高于 1,1");
-        assertEquals(cell(1, 2),
+        assertTrue(s.get("0,3") > s.get("0,1"), "0,3 应高于 0,1");
+        assertEquals(cell(0, 3),
             BotBrain.chooseShot(both, R10, Ruleset.PresetId.EXPERT, Mulberry32.of(3)));
     }
 
     @Test
     void 混战只算存活对手() {
         // TS it('混战只算存活对手：已出局对手身上的线索不影响打分')
-        List<GameTypes.TargetShot> shots = List.of(body("b", 0, 1), body("c", 0, 3));
+        List<GameTypes.TargetShot> shots = List.of(body("b", 0, 2), body("c", 0, 4));
         GameTypes.GameView dead = viewWith(R10, shots,
             List.of(OtherSpec.of("b"), new OtherSpec("c", false, 0)));
         GameTypes.GameView absent = viewWith(R10, shots, List.of(OtherSpec.of("b")));
@@ -171,7 +171,7 @@ class BotBrainTest {
         assertEquals(0, m.unlocated());
         Map<String, Double> s = BotBrain.scoreCells(v, rules);
         assertTrue(s.get("2,2") >= 1 / 8.0);
-        assertTrue(s.get("9,9") >= 1 / 8.0);
+        assertTrue(s.get("8,9") >= 1 / 8.0);
         assertEquals(0.0, s.get("0,11"));
         Rules.Cell pick = BotBrain.chooseShot(v, rules, Ruleset.PresetId.EXPERT, Mulberry32.of(5));
         assertNotNull(pick);
@@ -180,7 +180,7 @@ class BotBrainTest {
     }
 
     private static boolean near(Rules.Cell c, int r, int k) {
-        return Math.abs(c.row() - r) <= 1 && Math.abs(c.col() - k) <= 1;
+        return Rules.cellsOfPlane(c).contains(cell(r, k));
     }
 
     @Test
@@ -201,7 +201,7 @@ class BotBrainTest {
             List.of(head("b", 4, 4, "p0"), body("b", 4, 6, "p1")),
             List.of(new OtherSpec("b", true, 1)), 0);
         BotBrain.OpponentModel m = BotBrain.opponentModel(v.you().shots(), 1, rules);
-        assertEquals(List.of(cell(3, 7), cell(4, 7), cell(5, 7)), m.active().get(0).candidates());
+        assertEquals(List.of(cell(2, 7), cell(3, 7), cell(4, 7)), m.active().get(0).candidates());
         assertEquals(0, m.unlocated());
         assertEquals(0.0, BotBrain.scoreCells(v, rules).get("4,5"));
         assertEquals(cell(4, 7), BotBrain.chooseShot(v, rules, Ruleset.PresetId.EXPERT, Mulberry32.of(9)));
@@ -230,13 +230,13 @@ class BotBrainTest {
 
     // ---------------------------------------------------------------- 失误
 
-    /** TS deviation(difficulty, n)：以种子 0..n-1 统计偏离最优格 (1,1) 的比例。 */
+    /** 以种子 0..n-1 统计偏离最优格 (0,1) 的比例。 */
     private static double deviation(Ruleset.PresetId difficulty, int n) {
         int off = 0;
         for (int i = 0; i < n; i++) {
             Rules.Cell c = BotBrain.chooseShot(corner(), R10, difficulty, Mulberry32.of(i));
             assertNotNull(c);
-            if (c.row() != 1 || c.col() != 1) off++;
+            if (c.row() != 0 || c.col() != 1) off++;
         }
         return (double) off / n;
     }

@@ -36,12 +36,12 @@ class PublicAiBrainTest {
 
     @Test
     void publicBodyAndMissConstraintsCanForceTheOnlyRemainingHead() {
-        // The only legal head whose 3x3 body contains (4,4) is (5,5).
+        // 机头在机鼻：机身 (4,4) 配合周围未命中，唯一候选机头是 (2,4)。
         List<PublicAiBrain.Observation> shots = List.of(
-            body(4, 4), miss(3, 3), miss(3, 4), miss(3, 5), miss(4, 3), miss(5, 3));
+            body(4, 4), miss(2, 2), miss(2, 6), miss(5, 3), miss(4, 2), miss(5, 5), miss(3, 6));
         var result = PublicAiBrain.chooseShot(8, 1, shots,
             PublicAiBrain.Difficulty.ACE, 7, 12_000, 40);
-        assertEquals(new Rules.Cell(5, 5), result.cell());
+        assertEquals(new Rules.Cell(2, 4), result.cell());
     }
 
     @Test

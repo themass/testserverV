@@ -95,7 +95,7 @@ public final class PublicAiBrain {
 
         List<Candidate> candidates = new ArrayList<>();
         scan:
-        for (int row = 1; row < boardSize - 1; row++) {
+        for (int row = 0; row < boardSize - 2; row++) {
             if (expired.getAsBoolean()) break;
             for (int col = 1; col < boardSize - 1; col++) {
                 Rules.Cell head = new Rules.Cell(row, col);

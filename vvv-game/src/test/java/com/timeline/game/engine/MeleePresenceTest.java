@@ -181,12 +181,12 @@ class MeleePresenceTest {
     @Test
     void reviewFocus5提交后立刻掉线本轮那一炮仍然结算() {
         MeleeEngine e = started();
-        e.handle("a", new Engine.GameCommand.Fire(5, 5), 100); // b 机身
+        e.handle("a", new Engine.GameCommand.Fire(6, 5), 100); // b 机身
         e.setConnected("a", false, 200);
         fire(e, "b", 300);
         List<Outbound> out = fire(e, "c", 400);
         EngineEvent.RoundResult rb = of(out, "b", EngineEvent.RoundResult.class).get(0);
-        assertTrue(rb.incoming().contains(new GameTypes.IncomingShot("a", 5, 5, Rules.ShotResult.BODY, "p0")),
+        assertTrue(rb.incoming().contains(new GameTypes.IncomingShot("a", 6, 5, Rules.ShotResult.BODY, "p0")),
             "b 的 incoming 应含 a 的 body：" + rb.incoming());
         assertEquals(2, of(out, "a", EngineEvent.RoundResult.class).get(0).shots().size());
         assertEquals(2, e.view("a").you().shots().size());
@@ -287,7 +287,7 @@ class MeleePresenceTest {
         e.handle("a", new Engine.GameCommand.Place(HEAD_A), 0);
         e.handle("b", new Engine.GameCommand.Place(HEAD_B), 0);
         e.handle("c", new Engine.GameCommand.Place(HEAD_C), 0);
-        e.handle("a", new Engine.GameCommand.Fire(5, 5), 100); // b 机身
+        e.handle("a", new Engine.GameCommand.Fire(6, 5), 100); // b 机身
         e.setConnected("a", false, 200);
         e.tick(200 + 30_000);
         assertFalse(alive(e, "a"));
@@ -296,7 +296,7 @@ class MeleePresenceTest {
         EngineEvent.RoundResult rb = of(out, "b", EngineEvent.RoundResult.class).get(0);
         assertEquals(1, rb.round());
         assertEquals(List.of("a"), rb.eliminated());
-        assertTrue(rb.incoming().contains(new GameTypes.IncomingShot("a", 5, 5, Rules.ShotResult.BODY, "p0")),
+        assertTrue(rb.incoming().contains(new GameTypes.IncomingShot("a", 6, 5, Rules.ShotResult.BODY, "p0")),
             "b 的 incoming 应含 a 的 body：" + rb.incoming());
         assertTrue(of(out, "c", EngineEvent.RoundResult.class).get(0).incoming().stream()
             .map(GameTypes.IncomingShot::by).anyMatch(by -> by.equals("a")),
@@ -313,12 +313,12 @@ class MeleePresenceTest {
     @Test
     void 评审I2提交后leaveRoom那一炮同样在本轮结算() {
         MeleeEngine e = started();
-        e.handle("a", new Engine.GameCommand.Fire(5, 5), 100);
+        e.handle("a", new Engine.GameCommand.Fire(6, 5), 100);
         e.handle("a", new Engine.GameCommand.Leave(), 150);
         fire(e, "b", 200);
         List<Outbound> out = fire(e, "c", 300);
         EngineEvent.RoundResult rb = of(out, "b", EngineEvent.RoundResult.class).get(0);
-        assertTrue(rb.incoming().contains(new GameTypes.IncomingShot("a", 5, 5, Rules.ShotResult.BODY, "p0")),
+        assertTrue(rb.incoming().contains(new GameTypes.IncomingShot("a", 6, 5, Rules.ShotResult.BODY, "p0")),
             "b 的 incoming 应含 a 的 body：" + rb.incoming());
     }
 }

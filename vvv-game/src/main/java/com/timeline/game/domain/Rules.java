@@ -20,10 +20,13 @@ public final class Rules {
 
     public record Plane(String id, Cell head) {}
 
-    /** 一架飞机的 9 格：以机头为中心的 3×3。不检查越界——越界由 checkPlacement 负责。 */
+    /**
+     * 一架飞机的 9 格：机头是机鼻（固定朝上，位于 3×3 顶边中格），机身向下展开。
+     * rows = head.row..head.row+2，cols = head.col-1..head.col+1。不检查越界——越界由 checkPlacement 负责。
+     */
     public static List<Cell> cellsOfPlane(Cell head) {
         List<Cell> cells = new ArrayList<>(9);
-        for (int row = head.row() - 1; row <= head.row() + 1; row++) {
+        for (int row = head.row(); row <= head.row() + 2; row++) {
             for (int col = head.col() - 1; col <= head.col() + 1; col++) {
                 cells.add(new Cell(row, col));
             }
@@ -31,9 +34,9 @@ public final class Rules {
         return cells;
     }
 
-    /** 机头是否能让整架飞机落在棋盘内。合法范围是 1..boardSize-2（机身要向四周各扩一格）。 */
+    /** 机头是否能让整架飞机落在棋盘内：row 0..boardSize-3，col 1..boardSize-2。 */
     public static boolean isPlacementValid(Cell head, int boardSize) {
-        return head.row() >= 1 && head.row() <= boardSize - 2
+        return head.row() >= 0 && head.row() <= boardSize - 3
             && head.col() >= 1 && head.col() <= boardSize - 2;
     }
 
@@ -85,12 +88,12 @@ public final class Rules {
     }
 
     /**
-     * 由已命中的机身格推导可能的机头位置：H(c) = c 的 8 邻域内的合法机头（不含 c 自身）。
-     * 多个命中取交集；无命中时返回全部合法位置。（spec §二「机头必然在该格的 8 邻域内」）
+     * 由已命中的机身格推导可能的机头位置：能覆盖该格的合法机头（不含命中格自身）。
+     * 多个命中取交集；无命中时返回全部合法位置。
      */
     public static List<Cell> candidateHeads(List<Cell> bodyHits, int boardSize) {
         List<Cell> candidates = new ArrayList<>();
-        for (int row = 1; row <= boardSize - 2; row++) {
+        for (int row = 0; row <= boardSize - 3; row++) {
             for (int col = 1; col <= boardSize - 2; col++) {
                 candidates.add(new Cell(row, col));
             }

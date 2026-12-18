@@ -20,7 +20,7 @@ public final class Placement {
     /** 返回 planeCount 个互不重叠、全在棋盘内的机头。 */
     public static List<Rules.Cell> autoPlace(int boardSize, int planeCount, DoubleSupplier rng) {
         List<Rules.Cell> all = new ArrayList<>();
-        for (int row = 1; row <= boardSize - 2; row++) {
+        for (int row = 0; row <= boardSize - 3; row++) {
             for (int col = 1; col <= boardSize - 2; col++) {
                 all.add(new Rules.Cell(row, col));
             }
@@ -49,12 +49,12 @@ public final class Placement {
             }
         }
 
-        // 保底：机头取 (1+3i, 1+3j) 的整齐网格，行优先。
+        // 保底：机头（机鼻）取 (3i, 1+3j) 的整齐网格，行优先。
         int perAxis = (boardSize - 3) / 3 + 1;
         List<Rules.Cell> heads = new ArrayList<>();
         for (int i = 0; i < perAxis && heads.size() < planeCount; i++) {
             for (int j = 0; j < perAxis && heads.size() < planeCount; j++) {
-                heads.add(new Rules.Cell(1 + 3 * i, 1 + 3 * j));
+                heads.add(new Rules.Cell(3 * i, 1 + 3 * j));
             }
         }
         return heads;

@@ -130,8 +130,10 @@ class DuelTimerTest {
         r.tick(PLACE_MS);
         GameTypes.YouView you = r.view("a").you();
         Rules.Cell p = you.planes().get(0);
-        assertTrue(p.row() >= 1);
-        assertTrue(p.row() <= 8);
+        assertTrue(p.row() >= 0);
+        assertTrue(p.row() <= 7);
+        assertTrue(p.col() >= 1);
+        assertTrue(p.col() <= 8);
     }
 
     @Test

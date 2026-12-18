@@ -174,16 +174,16 @@ class MeleeRoundTest {
     @Test
     void roundResult按人私有b只看到打在自己身上的incoming() {
         MeleeEngine e = started();
-        fire(e, "a", 5, 5); // b: body，c: miss
-        fire(e, "b", 1, 1); // a: body，c: miss
+        fire(e, "a", 6, 5); // b: body，c: miss
+        fire(e, "b", 2, 1); // a: body，c: miss
         List<Outbound> out = fire(e, "c", 3, 3); // a: body，b: miss
         EngineEvent.RoundResult rb = of(out, "b", EngineEvent.RoundResult.class).get(0);
         assertEquals(2, rb.incoming().size());
-        assertContainsIncoming(rb.incoming(), "a", 5, 5, Rules.ShotResult.BODY, "p0");
+        assertContainsIncoming(rb.incoming(), "a", 6, 5, Rules.ShotResult.BODY, "p0");
         assertContainsIncoming(rb.incoming(), "c", 3, 3, Rules.ShotResult.MISS, "p0");
         assertEquals(2, rb.shots().size());
-        assertContainsShot(rb.shots(), "a", 1, 1, Rules.ShotResult.BODY, "p0");
-        assertContainsShot(rb.shots(), "c", 1, 1, Rules.ShotResult.MISS, "p0");
+        assertContainsShot(rb.shots(), "a", 2, 1, Rules.ShotResult.BODY, "p0");
+        assertContainsShot(rb.shots(), "c", 2, 1, Rules.ShotResult.MISS, "p0");
         // a 打 c、c 打 a 的结果 b 看不到
         assertFalse(rb.incoming().stream().anyMatch(s -> s.by().equals("c") && s.result() == Rules.ShotResult.BODY),
             "b 不应看到 c 打 a 的 body");
@@ -197,7 +197,7 @@ class MeleeRoundTest {
     @Test
     void reviewFocus1发给a的所有消息里都没有b打c的结果() {
         // b 的炮全部打在 c 的机身上、却落在 a 的空白处；a、c 的炮选在谁都打不中的地方
-        int[][] bShots = {{1, 6}, {1, 8}, {3, 6}, {3, 8}, {2, 6}};
+        int[][] bShots = {{4, 6}, {4, 8}, {3, 6}, {3, 8}, {2, 6}};
         MeleeEngine e = started();
         List<Outbound> toA = new ArrayList<>();
         for (int i = 0; i < 5; i++) {
@@ -273,7 +273,7 @@ class MeleeRoundTest {
     @Test
     void 到时结算只结算已提交者未提交者本轮无炮() {
         MeleeEngine e = started();
-        fire(e, "a", 5, 5);
+        fire(e, "a", 6, 5);
         assertEquals(List.of(), e.tick(19_999));
         List<Outbound> out = e.tick(20_000);
         EngineEvent.RoundResult ra = of(out, "a", EngineEvent.RoundResult.class).get(0);
@@ -282,7 +282,7 @@ class MeleeRoundTest {
         assertEquals(2, ra.shots().size());
         assertEquals(List.of(), rb.shots());
         assertEquals(List.of(), rc.shots());
-        assertEquals(List.of(new GameTypes.IncomingShot("a", 5, 5, Rules.ShotResult.BODY, "p0")), rb.incoming());
+        assertEquals(List.of(new GameTypes.IncomingShot("a", 6, 5, Rules.ShotResult.BODY, "p0")), rb.incoming());
         assertEquals(List.of(new EngineEvent.PhaseChanged(GameTypes.GamePhase.PLAYING, 40_000L, null, 2)),
             of(out, "a", EngineEvent.PhaseChanged.class));
         assertEquals(List.of(), e.view("a").you().incoming());

@@ -212,11 +212,11 @@ class MeleeRankingTest {
     /** TS: it('同轮全部出局 → gameOver，reason=lastStanding，按命中数决出第 1') */
     @Test
     void 同轮全部出局gameOver按命中数决出第1() {
-        // a(2,2) b(3,7) c(2,7)：a 打 (2,7) = c 机头 + b 机身；b 打 a 机头；c 打 b 机头
-        MeleeEngine e = started(h(2, 2), h(3, 7), h(2, 7), RULES);
+        // a(2,2) b(1,7) c(2,7)：a 打 (2,7) = c 机头 + b 机身（b 机身覆盖 rows1-3 cols6-8）；b 打 a 机头；c 打 b 机头
+        MeleeEngine e = started(h(2, 2), h(1, 7), h(2, 7), RULES);
         fire(e, "a", 2, 7);
         fire(e, "b", 2, 2);
-        List<Outbound> out = fire(e, "c", 3, 7);
+        List<Outbound> out = fire(e, "c", 1, 7);
         assertEquals(GameTypes.GamePhase.FINISHED, e.phase());
         List<String> eliminated = new ArrayList<>(of(out, "a", EngineEvent.RoundResult.class).get(0).eliminated());
         java.util.Collections.sort(eliminated);
@@ -249,7 +249,7 @@ class MeleeRankingTest {
     @Test
     void 评审I3第2轮中途离开者排在同轮结算出局者之后() {
         MeleeEngine e = started();
-        fire(e, "a", 5, 5); // b 机身：a 命中 ≥ 1
+        fire(e, "a", 6, 5); // b 机身：a 命中 ≥ 1
         fire(e, "b", 8, 0);
         fire(e, "c", 0, 0);
         assertEquals(2, e.view("a").round().intValue());

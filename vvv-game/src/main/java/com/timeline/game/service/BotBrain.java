@@ -87,7 +87,7 @@ public final class BotBrain {
         List<Rules.Cell> feasible = new ArrayList<>();
         Set<String> feasibleKeys = new HashSet<>();
         int n = rules.boardSize();
-        for (int row = 1; row <= n - 2; row++) {
+        for (int row = 0; row <= n - 3; row++) {
             for (int col = 1; col <= n - 2; col++) {
                 Rules.Cell h = new Rules.Cell(row, col);
                 if (!Rules.isPlacementValid(h, n)) continue;

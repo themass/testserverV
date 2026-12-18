@@ -79,7 +79,7 @@ class DuelFireTest {
         String turn = firstTurn(r);
         String target = turn.equals("a") ? "b" : "a";
         Rules.Cell head = target.equals("b") ? cell(7, 7) : cell(2, 2);
-        List<Outbound> out = r.handle(turn, new Engine.GameCommand.Fire(head.row() - 1, head.col() - 1), 100);
+        List<Outbound> out = r.handle(turn, new Engine.GameCommand.Fire(head.row() + 1, head.col()), 100);
         assertEquals(GameTypes.GamePhase.PLAYING, r.phase());
         assertNotEquals(turn, r.view("a").turn());
         EngineEvent.GameShot shot = firstShot(out);
@@ -190,8 +190,8 @@ class DuelFireTest {
     void gameOver排名胜者rank1负者rank2且hits为累计命中格数() {
         // TS it('gameOver.ranking：胜者 rank 1，负者 rank 2，hits 为累计命中格数')
         DuelEngine r = started();
-        r.handle("a", new Engine.GameCommand.Fire(6, 6), 10); // a 打 b 机身
-        r.handle("b", new Engine.GameCommand.Fire(1, 1), 20); // b 打 a 机身
+        r.handle("a", new Engine.GameCommand.Fire(8, 7), 10); // a 打 b 机身
+        r.handle("b", new Engine.GameCommand.Fire(3, 2), 20); // b 打 a 机身
         r.handle("a", new Engine.GameCommand.Fire(0, 0), 30); // miss
         r.handle("b", new Engine.GameCommand.Fire(9, 9), 40); // miss
         List<Outbound> out = r.handle("a", new Engine.GameCommand.Fire(7, 7), 50); // a 打 b 机头
