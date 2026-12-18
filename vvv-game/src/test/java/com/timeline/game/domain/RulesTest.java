@@ -112,4 +112,27 @@ class RulesTest {
 
         assertEquals(10 * 10 - 1, unshotCells(10, Set.of("0,0")).size());
     }
+
+    @Test
+    void 八方向旋转几何与斜向机头命中() {
+        for (int rotation = 0; rotation < 360; rotation += 45) {
+            assertTrue(isRotation(rotation));
+            Cell head = headOfBlock(new Cell(3, 2), rotation);
+            assertEquals(new Cell(3, 2, rotation), blockAnchor(head, rotation));
+            assertEquals(9, cellsOfPlane(head, rotation).size());
+            assertTrue(cellsOfPlane(head, rotation).contains(new Cell(3, 2)));
+            assertTrue(cellsOfPlane(head, rotation).contains(new Cell(5, 4)));
+            assertTrue(isPlacementValid(head, rotation, 10));
+        }
+        assertFalse(isRotation(30));
+        // 45° 机鼻在右上角，3×3 框 rows3..5 cols2..4
+        assertTrue(checkPlacement(List.of(new Cell(3, 4, 45)), 10, 1).ok());
+        assertTrue(isPlacementValid(new Cell(0, 0), 315, 10));
+        assertTrue(isPlacementValid(new Cell(9, 9), 135, 10));
+        assertFalse(isPlacementValid(new Cell(0, 9), 315, 10));
+        List<Plane> diagonal = List.of(new Plane("p0", new Cell(3, 4, 45)));
+        assertEquals(new ShotResolution(ShotResult.HEAD, "p0"), resolveShot(diagonal, new Cell(3, 4)));
+        assertEquals(new ShotResolution(ShotResult.BODY, "p0"), resolveShot(diagonal, new Cell(3, 3)));
+        assertEquals(ShotResult.MISS, resolveShot(diagonal, new Cell(2, 4)).result());
+    }
 }

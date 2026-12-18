@@ -111,7 +111,7 @@ public final class HubOutbound {
             on.put("planesDestroyed", o.planesDestroyed());
             on.put("submitted", o.submitted());
             if (o.revealedPlanes() != null && !o.revealedPlanes().isEmpty()) {
-                on.set("revealedPlanes", cellsNode(mapper, o.revealedPlanes()));
+                on.set("revealedPlanes", planesNode(mapper, o.revealedPlanes()));
             }
         }
         return node;
@@ -119,7 +119,7 @@ public final class HubOutbound {
 
     private static ObjectNode youNode(ObjectMapper mapper, GameTypes.YouView you) {
         ObjectNode node = mapper.createObjectNode();
-        node.set("planes", cellsNode(mapper, you.planes()));
+        node.set("planes", planesNode(mapper, you.planes()));
         node.put("planesDestroyed", you.planesDestroyed());
         node.put("alive", you.alive());
         node.set("shots", shotsNode(mapper, you.shots(), "targetId"));
@@ -310,6 +310,17 @@ public final class HubOutbound {
     private static ArrayNode cellsNode(ObjectMapper mapper, List<com.timeline.game.domain.Rules.Cell> cells) {
         ArrayNode arr = mapper.createArrayNode();
         for (com.timeline.game.domain.Rules.Cell c : cells) arr.add(cellNode(mapper, c));
+        return arr;
+    }
+
+    /** 摆放/揭示的飞机条目：rotation 非 0 时附加，旧客户端按 row/col 即可忽略。 */
+    private static ArrayNode planesNode(ObjectMapper mapper, List<com.timeline.game.domain.Rules.Cell> planes) {
+        ArrayNode arr = mapper.createArrayNode();
+        for (com.timeline.game.domain.Rules.Cell c : planes) {
+            var n = cellNode(mapper, c);
+            if (c.rotation() != 0) n.put("rotation", c.rotation());
+            arr.add(n);
+        }
         return arr;
     }
 

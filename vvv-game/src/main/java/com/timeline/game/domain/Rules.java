@@ -14,30 +14,113 @@ public final class Rules {
 
     private Rules() {}
 
-    public record Cell(int row, int col) {
+    /**
+     * 格子坐标。摆放阶段的机头格额外携带 rotation（0/45/.../315 顺时针，默认 0，共 8 方向），
+     * 与 TS 侧 PlanePlacement.rotation 对齐；炮弹坐标不使用 rotation。
+     */
+    public static final class Cell {
+        private final int row;
+        private final int col;
+        private final int rotation;
+
+        public Cell(int row, int col) { this(row, col, 0); }
+
+        public Cell(int row, int col, int rotation) {
+            this.row = row;
+            this.col = col;
+            this.rotation = rotation;
+        }
+
+        public int row() { return row; }
+        public int col() { return col; }
+        public int rotation() { return rotation; }
         public String key() { return row + "," + col; }
+
+        @Override
+        public boolean equals(Object other) {
+            return other instanceof Cell c && row == c.row && col == c.col && rotation == c.rotation;
+        }
+
+        @Override
+        public int hashCode() { return java.util.Objects.hash(row, col, rotation); }
+
+        @Override
+        public String toString() { return "Cell(" + row + "," + col + (rotation == 0 ? "" : ",r" + rotation) + ")"; }
     }
 
     public record Plane(String id, Cell head) {}
 
-    /**
-     * 一架飞机的 9 格：机头是机鼻（固定朝上，位于 3×3 顶边中格），机身向下展开。
-     * rows = head.row..head.row+2，cols = head.col-1..head.col+1。不检查越界——越界由 checkPlacement 负责。
-     */
+    public static boolean isRotation(int rotation) {
+        return rotation == 0 || rotation == 45 || rotation == 90 || rotation == 135
+            || rotation == 180 || rotation == 225 || rotation == 270 || rotation == 315;
+    }
+
+    /** 3×3 占位框左上角格（head 是机鼻，正方向落边中格、斜方向落角格）。 */
+    public static Cell blockAnchor(Cell head, int rotation) {
+        return switch (rotation) {
+            case 45 -> new Cell(head.row(), head.col() - 2, rotation);
+            case 90 -> new Cell(head.row() - 1, head.col() - 2, rotation);
+            case 135 -> new Cell(head.row() - 2, head.col() - 2, rotation);
+            case 180 -> new Cell(head.row() - 2, head.col() - 1, rotation);
+            case 225 -> new Cell(head.row() - 2, head.col(), rotation);
+            case 270 -> new Cell(head.row() - 1, head.col(), rotation);
+            case 315 -> new Cell(head.row(), head.col(), rotation);
+            default -> new Cell(head.row(), head.col() - 1, rotation);
+        };
+    }
+
+    /** 给定 3×3 占位框左上角与朝向，返回机鼻格。 */
+    public static Cell headOfBlock(Cell anchor, int rotation) {
+        return switch (rotation) {
+            case 45 -> new Cell(anchor.row(), anchor.col() + 2, rotation);
+            case 90 -> new Cell(anchor.row() + 1, anchor.col() + 2, rotation);
+            case 135 -> new Cell(anchor.row() + 2, anchor.col() + 2, rotation);
+            case 180 -> new Cell(anchor.row() + 2, anchor.col() + 1, rotation);
+            case 225 -> new Cell(anchor.row() + 2, anchor.col(), rotation);
+            case 270 -> new Cell(anchor.row() + 1, anchor.col(), rotation);
+            case 315 -> new Cell(anchor.row(), anchor.col(), rotation);
+            default -> new Cell(anchor.row(), anchor.col() + 1, rotation);
+        };
+    }
+
+    /** 原地旋转：保持 3×3 占位框不动，只换机鼻格和朝向。 */
+    public static Cell rotatePlacement(Cell head, int rotation) {
+        Cell anchor = blockAnchor(head, head.rotation());
+        return headOfBlock(anchor, rotation);
+    }
+
+    /** 按 head 自带的 rotation 展开 9 格。 */
     public static List<Cell> cellsOfPlane(Cell head) {
+        return cellsOfPlane(head, head.rotation());
+    }
+
+    /**
+     * 一架飞机的 9 格：机鼻位于 3×3 对应朝向的边中格或角格（0° 朝上为顶边中格）。
+     * 不检查越界——越界由 checkPlacement 负责。
+     */
+    public static List<Cell> cellsOfPlane(Cell head, int rotation) {
+        if (!isRotation(rotation)) throw new IllegalArgumentException("invalid rotation: " + rotation);
+        Cell anchor = blockAnchor(head, rotation);
         List<Cell> cells = new ArrayList<>(9);
-        for (int row = head.row(); row <= head.row() + 2; row++) {
-            for (int col = head.col() - 1; col <= head.col() + 1; col++) {
+        for (int row = anchor.row(); row <= anchor.row() + 2; row++) {
+            for (int col = anchor.col(); col <= anchor.col() + 2; col++) {
                 cells.add(new Cell(row, col));
             }
         }
         return cells;
     }
 
-    /** 机头是否能让整架飞机落在棋盘内：row 0..boardSize-3，col 1..boardSize-2。 */
+    /** 机头是否能让整架飞机落在棋盘内（使用 head 自带的 rotation）。 */
     public static boolean isPlacementValid(Cell head, int boardSize) {
-        return head.row() >= 0 && head.row() <= boardSize - 3
-            && head.col() >= 1 && head.col() <= boardSize - 2;
+        return isPlacementValid(head, head.rotation(), boardSize);
+    }
+
+    /** 机头是否能让整架飞机落在棋盘内（3×3 占位框四边都在 boardSize 内）。 */
+    public static boolean isPlacementValid(Cell head, int rotation, int boardSize) {
+        if (!isRotation(rotation)) return false;
+        Cell anchor = blockAnchor(head, rotation);
+        return anchor.row() >= 0 && anchor.row() <= boardSize - 3
+            && anchor.col() >= 0 && anchor.col() <= boardSize - 3;
     }
 
     public enum PlacementReason { COUNT, OUT_OF_BOUNDS, OVERLAP }
@@ -52,7 +135,9 @@ public final class Rules {
         if (heads.size() != planeCount) return PlacementCheck.fail(PlacementReason.COUNT);
 
         for (Cell head : heads) {
-            if (!isPlacementValid(head, boardSize)) return PlacementCheck.fail(PlacementReason.OUT_OF_BOUNDS);
+            if (!isRotation(head.rotation()) || !isPlacementValid(head, boardSize)) {
+                return PlacementCheck.fail(PlacementReason.OUT_OF_BOUNDS);
+            }
         }
 
         Set<String> seen = new LinkedHashSet<>();

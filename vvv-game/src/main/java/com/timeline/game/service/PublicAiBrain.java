@@ -75,12 +75,19 @@ public final class PublicAiBrain {
         if (revealedHeads.size() > planeCount) throw new IllegalArgumentException("too many heads");
         Set<String> fixed = new LinkedHashSet<>();
         for (Rules.Cell head : revealedHeads) {
-            if (!Rules.isPlacementValid(head, boardSize)) throw new IllegalArgumentException("invalid head");
-            for (Rules.Cell cell : Rules.cellsOfPlane(head)) {
-                if (!fixed.add(cell.key()) || outcomeAt(shots, cell) == Outcome.MISS) {
-                    throw new IllegalArgumentException("inconsistent revealed plane");
-                }
+            // 命中机头的观测只带坐标；旋转后的机头可能位于 3×3 的边中格或角格，尝试八种朝向取合法占位。
+            boolean matched = false;
+            for (int rotation : new int[]{0, 45, 90, 135, 180, 225, 270, 315}) {
+                if (!Rules.isPlacementValid(head, rotation, boardSize)) continue;
+                List<Rules.Cell> cells = Rules.cellsOfPlane(head, rotation);
+                boolean consistent = cells.stream().noneMatch(c ->
+                    fixed.contains(c.key()) || outcomeAt(shots, c) == Outcome.MISS);
+                if (!consistent) continue;
+                for (Rules.Cell c : cells) fixed.add(c.key());
+                matched = true;
+                break;
             }
+            if (!matched) throw new IllegalArgumentException("inconsistent revealed plane");
         }
         int remaining = planeCount - revealedHeads.size();
         if (remaining == 0) return new Decision(null, false, 0);

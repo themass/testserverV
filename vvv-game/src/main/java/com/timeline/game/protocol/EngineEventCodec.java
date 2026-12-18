@@ -34,7 +34,11 @@ public final class EngineEventCodec {
             case EngineEvent.PlaneAccepted e -> {
                 ObjectNode data = mapper.createObjectNode();
                 ArrayNode planes = data.putArray("planes");
-                for (Rules.Cell cell : e.planes()) planes.add(cellNode(mapper, cell));
+                for (Rules.Cell cell : e.planes()) {
+                    ObjectNode n = cellNode(mapper, cell);
+                    if (cell.rotation() != 0) n.put("rotation", cell.rotation());
+                    planes.add(n);
+                }
                 yield new Encoded(GameEvt.GAME_PLANE_ACCEPTED, data);
             }
             case EngineEvent.PhaseChanged e -> {

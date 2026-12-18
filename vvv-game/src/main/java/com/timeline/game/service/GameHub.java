@@ -1601,9 +1601,14 @@ public final class GameHub implements GameCommandSink {
         if (planes == null || !planes.isArray() || planes.isEmpty()) return null;
         List<Rules.Cell> cells = new ArrayList<>(planes.size());
         for (JsonNode p : planes) {
-            JsonNode row = p.get("row"), col = p.get("col");
+            JsonNode row = p.get("row"), col = p.get("col"), rotation = p.get("rotation");
             if (row == null || !row.isIntegralNumber() || col == null || !col.isIntegralNumber()) return null;
-            cells.add(new Rules.Cell(row.asInt(), col.asInt()));
+            int rot = 0;
+            if (rotation != null && !rotation.isNull()) {
+                if (!rotation.isIntegralNumber() || !Rules.isRotation(rotation.asInt())) return null;
+                rot = rotation.asInt();
+            }
+            cells.add(new Rules.Cell(row.asInt(), col.asInt(), rot));
         }
         return cells;
     }

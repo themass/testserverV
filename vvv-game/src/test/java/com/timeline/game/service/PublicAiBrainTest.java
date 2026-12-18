@@ -74,7 +74,14 @@ class PublicAiBrainTest {
     void rejectsConflictingOrImpossiblePublicObservations() {
         assertThrows(IllegalArgumentException.class, () -> PublicAiBrain.chooseShot(8, 1,
             List.of(miss(2, 2), body(2, 2)), PublicAiBrain.Difficulty.ACE, 1, 100, 40));
+        // 8 方向后 (0,0) 可以是 315° 的角机头，合法且不再抛错
+        assertNull(PublicAiBrain.chooseShot(8, 1, List.of(head(0, 0)),
+            PublicAiBrain.Difficulty.ACE, 1, 100, 40).cell());
+        // 机头周围全是未命中，没有任何 3×3 占位能避开，才判定为不可能
+        List<PublicAiBrain.Observation> blocked = List.of(head(2, 2),
+            miss(1, 1), miss(1, 2), miss(1, 3), miss(2, 1), miss(2, 3),
+            miss(3, 1), miss(3, 2), miss(3, 3));
         assertThrows(IllegalArgumentException.class, () -> PublicAiBrain.chooseShot(8, 1,
-            List.of(head(0, 0)), PublicAiBrain.Difficulty.ACE, 1, 100, 40));
+            blocked, PublicAiBrain.Difficulty.ACE, 1, 100, 40));
     }
 }
