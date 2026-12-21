@@ -1,6 +1,53 @@
 # nginx 部署说明
 
-## 文件与服务器路径对应
+## 2026-12-21 线上实况（生产机 152.53.81.134）
+
+> 下方「文件与服务器路径对应」「唐诗产品上线」等章节是 2026-11-22 ~ 2026-11-28 的旧拓扑
+> （网关 `8.217.122.83` + 应用机 `64.32.22.150/104.160.191.87`）记录，保留作历史。
+> **当前生产已收敛到单机 `152.53.81.134`**：OpenResty 1.31.9.1，站点配置在
+> `/root/local/openresty/1.31.9.1/nginx/conf/server/`（主配置 `app.conf` 手工维护，不入库），
+> webroot `/home/web/webroot`。当前对外入口：
+
+| 入口 | URL | 线上行为 |
+|---|---|---|
+| 内容端（Poetry Studio 审阅台） | `https://studio.sspacee.com/` | 静态 SPA，root `/home/web/webroot/poetry-studio` |
+| 学生端（PWA） | `https://studio.sspacee.com/app/` | 静态 PWA（诗页 SEO 入口 `/app/poems/`）；同源 API：`/api/student/v1/` → `vvv-link :8888`，`/api/tutor/` → `poem-tutor :8021`，`/api/poetry/v1/agent/` → `poetry-agent :8020` |
+| Java API 独立域 | `https://api-poetry.sspacee.com/` | 只暴露 `/api/poetry/v1/` 与 `/api/student/v1/` → `127.0.0.1:8888`（`vvv-link`）；其余 `/api/`、`/`、`/vvv/` 404 |
+| Agent API 独立域 | `https://agent-poetry.sspacee.com/` | 只暴露 `/api/poetry/v1/agent/` → `127.0.0.1:8020`（`poetry-agent` allinone）与 `/health/`；`/_bridge`、`/_worker`、其余 `/api/`、`/` 404 |
+
+> **2026-12-21：`api-poetry.sspacee.com` / `agent-poetry.sspacee.com` 重新启用**（推翻
+> 2026-11-24「已放弃/暂缓」的决定）。两者 A 记录均为 `152.53.81.134`，分别使用独立证书
+> （每域一张）：`/etc/letsencrypt/live/{api-poetry,agent-poetry}.sspacee.com/`，
+> webroot `/var/www/letsencrypt`。
+
+### 两个域名的仓库文件
+
+| 仓库文件 | 服务器路径 / 用途 |
+|---|---|
+| `deploy/nginx/poetry-domains-sspacee.conf` | `/root/local/openresty/1.31.9.1/nginx/conf/server/30-poetry-domains.conf`（生产机，已上线） |
+| `deploy/ssl/certbot-poetry-domains-sspacee.sh` | 生产机 root 执行，签发 `api-poetry.sspacee.com` 与 `agent-poetry.sspacee.com` 两张证书 |
+
+### 重建 / 迁移步骤
+
+1. DNS：`api-poetry.sspacee.com`、`agent-poetry.sspacee.com` 的 A 记录 → `152.53.81.134`。
+2. 首次签发前先确保 80 端口 ACME 挑战落到 `/var/www/letsencrypt`：完整配置引用尚未存在的
+   证书，不能直接 `nginx -t`；先只放 `poetry-domains-sspacee.conf` 的两个 80 server 块
+   （或临时 ACME vhost），再 `/root/local/openresty/1.31.9.1/nginx/sbin/nginx -t && ... -s reload`。
+3. root 执行 `bash deploy/ssl/certbot-poetry-domains-sspacee.sh 你的邮箱@example.com`，
+   确认 `/etc/letsencrypt/live/{api-poetry,agent-poetry}.sspacee.com/fullchain.pem` 存在。
+4. 将完整 `deploy/nginx/poetry-domains-sspacee.conf` 放到服务器对应路径，
+   `nginx -t && nginx -s reload`。
+5. 续期：certbot timer 自动续期；deploy hook `/etc/letsencrypt/renewal-hooks/deploy/openresty-reload.sh`
+   会执行 `nginx -t && nginx -s reload`。测试：`certbot renew --dry-run`。
+6. 验证：
+   - `curl -s https://api-poetry.sspacee.com/api/poetry/v1/coverage` → `errno:0`
+   - `curl -s https://api-poetry.sspacee.com/api/student/v1/config` → `errno:0`
+   - `curl -s https://agent-poetry.sspacee.com/health/ready` → `ready`
+   - `curl -s https://agent-poetry.sspacee.com/api/poetry/v1/agent/auth/me` → 401 `AUTH_REQUIRED`
+   - `curl -s -o /dev/null -w '%{http_code}\n' https://agent-poetry.sspacee.com/_bridge/health` → `404`
+   - 两个域名 HTTP 均 301 到 HTTPS；`api-poetry` 的 `/`、`/vvv/…` 返回 404。
+
+## 文件与服务器路径对应（以下为历史记录）
 
 | 仓库文件 | 服务器路径 |
 |---|---|
@@ -11,7 +58,7 @@
 | `deploy/nginx/poetry-routes-sspacee.conf` | `/root/local/nginx-1.24.0/conf/server/poetry-routes-sspacee.conf`（应用机）——**备选，未上线** |
 | `deploy/nginx/poetry-gateway.conf` | `/etc/nginx/conf.d/poetry-gateway.conf`（网关）——**2026-11-24 定案走这套** |
 | `deploy/nginx/snippets-poetry-routes.conf` | `/etc/nginx/snippets/poetry-routes.conf`（网关） |
-| `deploy/nginx/studio.sspacee.conf` | `/etc/nginx/conf.d/studio.sspacee.conf`（网关）——**老师端（Studio 审阅台），2026-11-26 定案，未上线** |
+| `deploy/nginx/studio.sspacee.conf` | `/etc/nginx/conf.d/studio.sspacee.conf`（网关历史方案）——老师端（Studio 审阅台）旧规划，已被 2026-12-21 单机生产部署取代，见文首 |
 | `deploy/nginx/snippets-studio-routes.conf` | `/etc/nginx/snippets/studio-routes.conf`（网关）——上游是 agent-bff `:8100`，**不是 jar** |
 
 上游 `vpn_server`、`chat_server`、`chat_server1`、`fetchurl_server`、`book_server` 仍在 `nginx.conf` 的 `http {}` 里定义，这里不重复。
@@ -113,9 +160,9 @@ upstream companion_server { server 104.160.191.87:8081 max_fails=3 fail_timeout=
 | `https://api.ok123find.top/v1/sessions`、`/companion-health` | `401`（agent 自己鉴权）、`200` | **companion-agent 已在线上**（上游 `ca_api` → `104.160.191.87:8081`）；`/metrics` → 403（只对内网，正确） |
 | `https://api.ok123find.top/api/agent/v1/health` | `404`，**nginx 自己的 HTML**（不是 agent 的 JSON） | 这是**陪伴产品**的路由，不是唐诗的；记录在此只因为网关配置在本仓库（共享机）。唐诗的架构文档不管它，见 `docs/poetry/network-architecture.md` |
 | `poetry / api.sspacee.com` | DNS 已到网关，但 80 `404`、443 握手失败 | vhost 与 SAN 都还没做（见上） |
-| `api-poetry / agent-poetry.sspacee.com` | **无 DNS** | 已放弃/暂缓（见下表） |
+| `api-poetry / agent-poetry.sspacee.com` | **2026-12-21 已重新启用，A → `152.53.81.134`** | 已上线独立 nginx + 证书，见文首「2026-12-21 线上实况」；下方「无 DNS / 已放弃」为 2026-11-24 历史记录 |
 
-目标态（2026-11-24 定案：Java 只对外**一个** API 域；两个 sspacee 子域都在网关）：
+目标态（2026-11-24 历史记录，已被文首 2026-12-21 线上实况取代）：
 
 | 域名 | 用途 | 解析到 | 终结方 |
 |---|---|---|---|
@@ -125,13 +172,13 @@ upstream companion_server { server 104.160.191.87:8081 max_fails=3 fail_timeout=
 | `studio.sspacee.com` | **唐诗老师端 = Poetry Studio 审阅台**（人工审阅/发布 SPA → agent-bff :8100） | 网关 `8.217.122.83`（**待加 A 记录**） | 网关 nginx（`studio.sspacee.conf`，未放） |
 | `file.ok123find.top` | 文件下载（`/file/`、`/image/`、`/soft`） | 网关 `8.217.122.83` | 网关 nginx |
 
-已放弃/暂缓的域名（不再进方案）：
+已放弃/暂缓的域名（2026-11-24 历史记录；前两个已于 2026-12-21 重新启用）：
 
-- `api-poetry.sspacee.com` —— 取消。单一 api 域下它是冗余的第二入口，只增加证书与排查面。
-- `agent-poetry.sspacee.com` —— **取消，且未被 2026-11-26 的定案复活**（要用的名字是
-  `studio.sspacee.com`，不是这个）。名字作废的理由仍在：不给内容生产进程一个「agent」字样
-  的模糊入口。2026-11-26 用户拍板的是**审阅台**要一个自己的域名，边界四条（DNS→SAN→来源
-  白名单→bff 只绑 127.0.0.1）见 `docs/poetry/agents.md`；在那四条落地前，仍走 SSH 隧道。
+- `api-poetry.sspacee.com` —— 2026-11-24 曾取消；**2026-12-21 已重新启用**，作为 Java
+  Poetry/Student API 独立入口（只暴露公开 API 前缀，见文首）。
+- `agent-poetry.sspacee.com` —— 2026-11-24 曾取消；**2026-12-21 已重新启用**，只暴露
+  `/api/poetry/v1/agent/` 与 `/health/`，不暴露 `/_bridge`、`/_worker`；2026-11-26 定案的
+  `studio.sspacee.com` 仍继续作为审阅台入口。
 - `sspcee.com` —— **未注册**（whois `No match for domain "SSPCEE.COM"`，无 NS）。你的域是
   `sspacee.com`（dnspod：`f1g1ns1/2.dnspod.net`）。若确实想要 sspcee 那个拼法，先注册再规划。
 
@@ -184,7 +231,7 @@ DNS 已完成（A → `8.217.122.83`）。剩下的顺序（每一步都不需�
      [`docs/poetry/agents.md`](../docs/poetry/agents.md)——三个 agent 进程（worker/domain-mcp/
      deerflow-gateway）永久无公网入口；只有 BFF 有一个带白名单的域名（C 线）。
 
-**C. 老师端（Poetry Studio 审阅台）`studio.sspacee.com`（2026-11-26 定案，未上线）**
+**C. 老师端（Poetry Studio 审阅台）`studio.sspacee.com`（2026-11-26 历史方案；2026-12-21 已在生产机上线，见文首）**
 
 顺序不能换：DNS → 起进程 → 填白名单 → 证书 → vhost。任何一步缺了就继续用 SSH 隧道
 （`ssh -L 8100:127.0.0.1:8100 <应用机>`），别先放 vhost。

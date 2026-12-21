@@ -1,5 +1,10 @@
 # 唐诗产品自己的网络架构（2026-11-24 实测）
 
+> **2026-12-21 线上实况更新**：当前生产已收敛到单机 `152.53.81.134`（OpenResty + `vvv-link :8888`
+> + `poetry-agent :8020` + `poem-tutor :8021`）；`studio.sspacee.com`（内容端 + `/app/` 学生端）、
+> `api-poetry.sspacee.com` 与 `agent-poetry.sspacee.com` 均已上线。下方是 2026-11-24 的实测记录，
+> 保留作历史；部署路径与域名现状以 [`deploy/README.md`](../../deploy/README.md) 文首为准。
+
 > 只写唐诗这条线的进程、端口、域名、边界。别人的产品（陪伴 / 简历 / 浏览器 agent 等）
 > 不在本架构内——它们跑在同一批机器上，但**不是唐诗的服务**，写架构时不要把它们算进来。
 > agent 那一层的定案单独在 [`agents.md`](agents.md)。

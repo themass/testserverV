@@ -1,5 +1,11 @@
 # 诗词内容底座文档
 
+> **2026-12-21 线上实况**：生产机已收敛到 `152.53.81.134`（OpenResty + `vvv-link :8888` +
+> `poetry-agent :8020` + `poem-tutor :8021`）。内容端 `https://studio.sspacee.com/`、学生端
+> `https://studio.sspacee.com/app/`、Java API `https://api-poetry.sspacee.com/`、Agent API
+> `https://agent-poetry.sspacee.com/` 均已上线；本目录内部分 2026-11 的拓扑记录属于历史。
+> **部署与域名现状以 [`deploy/README.md`](../../deploy/README.md) 文首「2026-12-21 线上实况」为准。**
+
 | 文件 | 用途 | 什么情况下必须读 |
 |---|---|---|
 | `network-architecture.md` | **唐诗自己的**进程 / 端口 / 三台机器 / 域名 / 读写边界实测 | 部署、排障、加路由、改防火墙之前 |

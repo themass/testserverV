@@ -37,8 +37,10 @@
 写边界本身没变：它只能通过 Java 的 DRAFT 通道写，人审是唯一出路；
 Java 的 `studio`/`review`/`agent-orchestration` 三组路由**不对公网直开**
 （公网只到 BFF 的 `/api/poetry/v1/agent/**`，再经 mcp 内部拨 Java）。
-另：`agent-poetry.sspacee.com` 这个**旧名**仍在删除名单里，别加回来——要用的名字是
-`studio.sspacee.com`，两者不是同一个 vhost。
+另：`agent-poetry.sspacee.com` 曾在 2026-11-24 被列入取消名单；**2026-12-21 已重新启用**
+为只暴露 agent API 的独立域名（`/api/poetry/v1/agent/`、`/health/`，生产机 `152.53.81.134`，
+见 `deploy/README.md` 文首）。它仍与 `studio.sspacee.com` 是不同的 vhost，内部 `/_bridge`、
+`/_worker` 不对外。
 
 它调 Java 用的路由（实测存在的形状，`PoetryAgentController` / `PoetryStudioRead/WriteController`）：
 
