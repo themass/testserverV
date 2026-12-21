@@ -10,8 +10,9 @@
 #   ——网关上跑会把 poetry 签成一张独立证书，跟 vpn.conf 用的 /etc/nginx/ssl 那张分家。
 #
 # 2026-11-24 规划曾取消 `api-poetry`/`agent-poetry`；**2026-12-21 已重新启用**，由
-# `certbot-poetry-domains-sspacee.sh` 在生产机 152.53.81.134 单独签发（只暴露公开 API 前缀，
-# 见 deploy/README.md 文首）。本脚本仍只签旧备选路线的 `poetry.sspacee.com`。
+# `certbot-poetry-domains-sspacee.sh` 在生产机 152.53.81.134 单独签发（含 `poetry.sspacee.com`、
+# `api-poetry.sspacee.com`、`agent-poetry.sspacee.com`，只暴露公开 API 前缀，见 deploy/README.md
+# 文首）。本脚本只保留给 2026-11-24 的旧备选路线，不要用于生产机。
 #
 # 前提：**先加 DNS A 记录 → 应用机**（一台机两个公网 IP：64.32.22.150 与 104.160.191.87，
 # 2026-11-24 确认；两个都通，写哪个都行），80 端口公网可达。

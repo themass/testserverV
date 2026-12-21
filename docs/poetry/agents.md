@@ -1,11 +1,13 @@
-# 唐诗的 agent（2026-11-24）
+# 唐诗的 agent（2026-11-24；入口现状更新 2026-12-21）
 
 > 唐诗这条线只有**两个** agent：一个产内容（草稿），一个在学生端讲诗。
 > 别的 agent（陪伴、简历产品里的、浏览器扩展里的）跑在同一批机器上，但**不是唐诗的服务**，
 > 不在本架构内——它们的路由、上游、域名不由唐诗的文档规定。此前这份文档把它们列进来过，
 > 已删除。架构主体见 [`network-architecture.md`](network-architecture.md)；
-> **部署照着 [`target-topology.md`](target-topology.md) 做**（Studio 的 API 前缀是
-> `/api/poetry/v1/agent/**`——**不存在 `/api/studio/v1`**，别按想象配）。
+> **2026-12-21 生产现状**（单机 `152.53.81.134`，详见 [`deploy/README.md`](../../deploy/README.md) 文首）：
+> 内容端 Studio 在 `https://studio.sspacee.com/admin/`，学生端在 `https://poetry.sspacee.com/`；
+> Studio 的 API 前缀仍是 `/api/poetry/v1/agent/**`——**不存在 `/api/studio/v1`**，别按想象配。
+> 下方 2026-11 的网关/应用机方案属于历史。
 
 ## 1. 内容生产 agent（Poetry Studio 那一支）
 

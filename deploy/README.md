@@ -10,42 +10,64 @@
 
 | 入口 | URL | 线上行为 |
 |---|---|---|
-| 内容端（Poetry Studio 审阅台） | `https://studio.sspacee.com/` | 静态 SPA，root `/home/web/webroot/poetry-studio` |
-| 学生端（PWA） | `https://studio.sspacee.com/app/` | 静态 PWA（诗页 SEO 入口 `/app/poems/`）；同源 API：`/api/student/v1/` → `vvv-link :8888`，`/api/tutor/` → `poem-tutor :8021`，`/api/poetry/v1/agent/` → `poetry-agent :8020` |
+| 学生端（PWA，站点根） | `https://poetry.sspacee.com/` | nginx 直接读 `/home/web/webroot/poetry-student-app`（`index.html`、PWA、诗页 SEO `/poems/`、`robots.txt`、`sitemap.xml`）；同源 API：`/api/student/v1/` → `vvv-link :8888`，`/api/tutor/` → `poem-tutor :8021`，`/assets/` → `vvv-link :8888` |
+| 内容端（Poetry Studio 审阅台） | `https://studio.sspacee.com/admin/` | nginx 直接读 `/home/web/webroot/poetry-studio/admin`（Vite `base=/admin/`，资源在 `/admin/assets/`，不再与 Java `/assets/` 冲突）；`/` 302 → `/admin/`；`robots.txt` 全站 Disallow；API `/api/poetry/v1/agent/` → `poetry-agent :8020`。旧 `/app/**` 301 → `https://poetry.sspacee.com/...`，`/app/sw.js` 返回 kill-switch 让旧 PWA 注销 SW/清缓存；迁移期保留 `/api/student/v1/`、`/api/tutor/`、`/assets/` 兼容代理 |
 | Java API 独立域 | `https://api-poetry.sspacee.com/` | 只暴露 `/api/poetry/v1/` 与 `/api/student/v1/` → `127.0.0.1:8888`（`vvv-link`）；其余 `/api/`、`/`、`/vvv/` 404 |
 | Agent API 独立域 | `https://agent-poetry.sspacee.com/` | 只暴露 `/api/poetry/v1/agent/` → `127.0.0.1:8020`（`poetry-agent` allinone）与 `/health/`；`/_bridge`、`/_worker`、其余 `/api/`、`/` 404 |
 
-> **2026-12-21：`api-poetry.sspacee.com` / `agent-poetry.sspacee.com` 重新启用**（推翻
-> 2026-11-24「已放弃/暂缓」的决定）。两者 A 记录均为 `152.53.81.134`，分别使用独立证书
-> （每域一张）：`/etc/letsencrypt/live/{api-poetry,agent-poetry}.sspacee.com/`，
-> webroot `/var/www/letsencrypt`。
+> **2026-12-21：域名布局调整 + 三个域名证书**
+> - 学生端从 `https://studio.sspacee.com/app/` 迁到根域名 **`https://poetry.sspacee.com/`**（无 path），
+>   诗页 SEO 在 `/poems/`；此前 `poetry.sspacee.com` 无 A 记录，现已指向 `152.53.81.134` 并签发证书。
+> - 内容端退到 **`https://studio.sspacee.com/admin/`**；旧学生端路径 `/app/**` 永久 301 迁移，
+>   `/app/sw.js` 返回 kill-switch service worker。
+> - `api-poetry.sspacee.com` / `agent-poetry.sspacee.com` 于同一天重新启用（推翻 2026-11-24
+>   「已放弃/暂缓」决定）。
+> - 三个域名均使用独立证书（每域一张）：`/etc/letsencrypt/live/{poetry,api-poetry,agent-poetry}.sspacee.com/`，
+>   webroot `/var/www/letsencrypt`。
 
-### 两个域名的仓库文件
+### 域名相关的仓库文件
 
 | 仓库文件 | 服务器路径 / 用途 |
 |---|---|
+| `deploy/nginx/poetry-student-sspacee.conf` | `/root/local/openresty/1.31.9.1/nginx/conf/server/25-poetry-student.conf`（`poetry.sspacee.com` 根路径学生端，已上线） |
+| `deploy/nginx/poetry-studio-admin-sspacee.conf` | `/root/local/openresty/1.31.9.1/nginx/conf/server/26-poetry-studio-admin.conf`（`studio.sspacee.com` `/admin/` + 旧 `/app/` 迁移；已从 `app.conf` 拆出） |
 | `deploy/nginx/poetry-domains-sspacee.conf` | `/root/local/openresty/1.31.9.1/nginx/conf/server/30-poetry-domains.conf`（生产机，已上线） |
-| `deploy/ssl/certbot-poetry-domains-sspacee.sh` | 生产机 root 执行，签发 `api-poetry.sspacee.com` 与 `agent-poetry.sspacee.com` 两张证书 |
+| `deploy/ssl/certbot-poetry-domains-sspacee.sh` | 生产机 root 执行，签发 `poetry.sspacee.com`、`api-poetry.sspacee.com`、`agent-poetry.sspacee.com` 三张证书（邮箱可省略，沿用无邮箱账号） |
 
 ### 重建 / 迁移步骤
 
-1. DNS：`api-poetry.sspacee.com`、`agent-poetry.sspacee.com` 的 A 记录 → `152.53.81.134`。
+1. DNS：`poetry.sspacee.com`、`api-poetry.sspacee.com`、`agent-poetry.sspacee.com` 的 A 记录 → `152.53.81.134`。
 2. 首次签发前先确保 80 端口 ACME 挑战落到 `/var/www/letsencrypt`：完整配置引用尚未存在的
-   证书，不能直接 `nginx -t`；先只放 `poetry-domains-sspacee.conf` 的两个 80 server 块
-   （或临时 ACME vhost），再 `/root/local/openresty/1.31.9.1/nginx/sbin/nginx -t && ... -s reload`。
-3. root 执行 `bash deploy/ssl/certbot-poetry-domains-sspacee.sh 你的邮箱@example.com`，
-   确认 `/etc/letsencrypt/live/{api-poetry,agent-poetry}.sspacee.com/fullchain.pem` 存在。
-4. 将完整 `deploy/nginx/poetry-domains-sspacee.conf` 放到服务器对应路径，
-   `nginx -t && nginx -s reload`。
-5. 续期：certbot timer 自动续期；deploy hook `/etc/letsencrypt/renewal-hooks/deploy/openresty-reload.sh`
+   证书，不能直接 `nginx -t`；先只放 `poetry-student-sspacee.conf` 的 80 server 块，再执行
+   `/root/local/openresty/1.31.9.1/nginx/sbin/nginx -t && ... -s reload`。
+3. root 执行 `bash deploy/ssl/certbot-poetry-domains-sspacee.sh`（或传邮箱），确认
+   `/etc/letsencrypt/live/{poetry,api-poetry,agent-poetry}.sspacee.com/fullchain.pem` 存在。
+4. 将完整 `deploy/nginx/poetry-student-sspacee.conf`、`poetry-studio-admin-sspacee.conf`、
+   `poetry-domains-sspacee.conf` 分别放到服务器 `25-poetry-student.conf`、
+   `26-poetry-studio-admin.conf`、`30-poetry-domains.conf`，并确认 `app.conf` 中旧
+   `studio.sspacee.com` 段已移除（避免 server_name 冲突）；`nginx -t && nginx -s reload`。
+5. 静态产物：学生端用 `PAP_SSH_HOST=152.53.81.134 ./scripts/deploy/publish-student-app.sh` 发到
+   `/home/web/webroot/poetry-student-app`；Studio 用 `publish-studio.sh` 发到
+   `/home/web/webroot/poetry-studio/admin/`。
+6. 续期：certbot timer 自动续期；deploy hook `/etc/letsencrypt/renewal-hooks/deploy/openresty-reload.sh`
    会执行 `nginx -t && nginx -s reload`。测试：`certbot renew --dry-run`。
-6. 验证：
+7. 验证：
+   - `curl -sI https://poetry.sspacee.com/` → `200`，`Cache-Control: no-cache`
+   - `curl -sI https://poetry.sspacee.com/sw.js` → `Cache-Control: no-store`
+   - `curl -sI https://poetry.sspacee.com/manifest.webmanifest` → `application/manifest+json`
+   - `curl -s https://poetry.sspacee.com/api/student/v1/config` → `errno:0`
+   - `curl -sI https://poetry.sspacee.com/poems/` → `200`
+   - `curl -sI https://poetry.sspacee.com/robots.txt`、`/sitemap.xml` → `200`
+   - `curl -sI https://studio.sspacee.com/` → `302 /admin/`；`/admin/` → `200`；`/admin/assets/…` → `200` 静态资源
+   - `curl -sI https://studio.sspacee.com/app/poems/` → `301 https://poetry.sspacee.com/poems/`
+   - `curl -s https://studio.sspacee.com/app/sw.js` → kill-switch JS，`Cache-Control: no-store`
+   - `curl -s https://studio.sspacee.com/robots.txt` → `Disallow: /`
+   - `curl -s https://studio.sspacee.com/api/poetry/v1/agent/auth/me` → 401 `AUTH_REQUIRED`
    - `curl -s https://api-poetry.sspacee.com/api/poetry/v1/coverage` → `errno:0`
    - `curl -s https://api-poetry.sspacee.com/api/student/v1/config` → `errno:0`
    - `curl -s https://agent-poetry.sspacee.com/health/ready` → `ready`
-   - `curl -s https://agent-poetry.sspacee.com/api/poetry/v1/agent/auth/me` → 401 `AUTH_REQUIRED`
    - `curl -s -o /dev/null -w '%{http_code}\n' https://agent-poetry.sspacee.com/_bridge/health` → `404`
-   - 两个域名 HTTP 均 301 到 HTTPS；`api-poetry` 的 `/`、`/vvv/…` 返回 404。
+   - 三个域名 HTTP 均 301 到 HTTPS；`api-poetry` 的 `/`、`/vvv/…` 返回 404。
 
 ## 文件与服务器路径对应（以下为历史记录）
 
