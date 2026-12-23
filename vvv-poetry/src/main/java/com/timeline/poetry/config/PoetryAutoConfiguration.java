@@ -197,6 +197,30 @@ public class PoetryAutoConfiguration {
     }
 
     @Bean
+    public MapperFactoryBean<com.timeline.poetry.persistence.PoetryCourseReleaseMapper> poetryCourseReleaseMapper(SqlSessionFactory factory) {
+        MapperFactoryBean<com.timeline.poetry.persistence.PoetryCourseReleaseMapper> bean =
+            new MapperFactoryBean<>(com.timeline.poetry.persistence.PoetryCourseReleaseMapper.class);
+        bean.setSqlSessionFactory(factory);
+        return bean;
+    }
+
+    @Bean
+    @ConditionalOnBean(PlatformTransactionManager.class)
+    public com.timeline.poetry.service.PoetryCourseReleaseService poetryCourseReleaseService(
+            com.timeline.poetry.persistence.PoetryCourseReleaseMapper mapper, ObjectMapper json) {
+        return new com.timeline.poetry.service.PoetryCourseReleaseService(mapper, json);
+    }
+
+    @Bean
+    @ConditionalOnBean(PlatformTransactionManager.class)
+    public com.timeline.poetry.api.PoetryCourseReleaseController poetryCourseReleaseController(
+            com.timeline.poetry.service.PoetryCourseReleaseService releases,
+            @Value("${poetry.studioReviewerToken:}") String reviewerToken,
+            @Value("${poetry.agentInternalToken:}") String agentToken) {
+        return new com.timeline.poetry.api.PoetryCourseReleaseController(releases, reviewerToken, agentToken);
+    }
+
+    @Bean
     @ConditionalOnBean(PlatformTransactionManager.class)
     public com.timeline.poetry.api.PoetryPublishController poetryPublishController(
             com.timeline.poetry.service.PoetryPublishService publish,
