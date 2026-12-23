@@ -24,3 +24,7 @@ CREATE TABLE IF NOT EXISTS poetry_course_pointer (
   updated_at VARCHAR(40) NOT NULL,
   KEY ix_poetry_course_pointer_release (active_release_hash)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+INSERT INTO poetry_schema_version (version_no, description)
+SELECT 122, '课程发布清单与活动指针：poetry_course_release / poetry_course_pointer'
+FROM DUAL WHERE NOT EXISTS (SELECT 1 FROM poetry_schema_version WHERE version_no = 122);
