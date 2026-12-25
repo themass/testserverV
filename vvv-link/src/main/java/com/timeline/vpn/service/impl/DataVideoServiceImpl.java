@@ -159,7 +159,7 @@ public class DataVideoServiceImpl implements DataVideoService {
                 t.setImg(i.getPic());
                 t.setAdsPopShow(false);
                 t.setAdsShow(true);
-                t.setParam(i.getBaseurl());
+                fillPlayRefererMeta(t, i);
                 t.setExtra(i.getVideoType());
                 t.setDataType(Constant.dataType_VIDEO_CHANNEL);
                 if(i.getBaseurl()!=null && i.getBaseurl().contains("hsex")){
@@ -296,7 +296,7 @@ public class DataVideoServiceImpl implements DataVideoService {
                 vo.setImg(item.getPic());
                 vo.setAdsPopShow(false);
                 vo.setAdsShow(true);
-                vo.setParam(item.getBaseurl());
+                fillPlayRefererMeta(vo, item);
                 vo.setExtra(item.getVideoType());
                 vo.setDataType(Constant.dataType_VIDEO_CHANNEL);
                 return vo;
@@ -311,7 +311,7 @@ public class DataVideoServiceImpl implements DataVideoService {
                 vo.setImg(item.getPic());
                 vo.setAdsPopShow(false);
                 vo.setAdsShow(true);
-                vo.setParam(item.getBaseurl());
+                fillPlayRefererMeta(vo, item);
                 vo.setExtra(item.getVideoType());
                 vo.setDataType(Constant.dataType_VIDEO_CHANNEL);
                 return vo;
@@ -330,7 +330,7 @@ public class DataVideoServiceImpl implements DataVideoService {
                 vo.setImg(item.getPic());
                 vo.setAdsPopShow(false);
                 vo.setAdsShow(true);
-                vo.setParam(item.getBaseurl());
+                fillPlayRefererMeta(vo, item);
                 vo.setExtra(item.getVideoType());
                 vo.setDataType(Constant.dataType_VIDEO_CHANNEL);
                 return vo;
@@ -378,7 +378,7 @@ public class DataVideoServiceImpl implements DataVideoService {
                 vo.setImg(item.getPic());
                 vo.setAdsPopShow(false);
                 vo.setAdsShow(true);
-                vo.setParam(item.getBaseurl());
+                fillPlayRefererMeta(vo, item);
                 vo.setExtra(item.getVideoType());
                 vo.setDataType(Constant.dataType_VIDEO_CHANNEL);
                 return vo;
@@ -569,19 +569,13 @@ public class DataVideoServiceImpl implements DataVideoService {
                 vo.setImg(item.getPic());
                 vo.setAdsPopShow(false);
                 vo.setAdsShow(true);
-                vo.setParam(item.getBaseurl());
+                fillPlayRefererMeta(vo, item);
                 vo.setExtra(item.getVideoType());
                 vo.setDataType(Constant.dataType_VIDEO_CHANNEL);
                 return vo;
             }
             //hsex
             try {
-                Map<String ,String > header = new HashMap<>();
-//                header.put("User-Agent","Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/117.0.0.0 Safari/537.36");
-//                header.put("Referer",item.getBaseurl());
-//                header.put("Accept-Encoding","gzip, deflate, br");
-//                header.put("Accept","text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7");
-//                header.put("Cookie","_ga=GA1.1.611983894.1716478735; __PPU_puid=7372220048289729256; __PPU_CAIFRQ=AC3I8gAAAAAAAAAB; __PPU_CAIFRT=AC3I8gAAAABmkgnQ; hid=pe23b18i9rui36af8tlct1hac4; cf_clearance=qXy7LEl8vOIYqy0owpkqfAJYKf7QKaH.9HOiHUVDlg0-1722351879-1.0.1.1-k8PaqqzEipqOUQdwV2p3JevlLcWdIBzw.b1E4LmRgp7dmucl076.09HpcxPE_8jJ3XqSJNSh1B5mrVpLlPqtQQ; UGVyc2lzdFN0b3JhZ2U=%7B%7D; bnState_1871751={\"impressions\":11,\"delayStarted\":0}; _ga_ECF2QFGQ9G=GS1.1.1722351875.8.1.1722353472.0.0.0");
                 String data = fetch(item.getPath());
 //                Connection conn = Jsoup.connect(item.getPath()).headers(header);
 //                Document doc = conn.get();
@@ -601,7 +595,7 @@ public class DataVideoServiceImpl implements DataVideoService {
                     vo.setImg(item.getPic());
                     vo.setAdsPopShow(false);
                     vo.setAdsShow(true);
-                    vo.setParam(item.getBaseurl());
+                    fillPlayRefererMeta(vo, item);
                     vo.setExtra(item.getVideoType());
                     vo.setDataType(Constant.dataType_VIDEO_CHANNEL);
                     return vo;
@@ -627,11 +621,33 @@ public class DataVideoServiceImpl implements DataVideoService {
         return null;
     }
 
+    /** 客户端 Referer：优先视频页 path，否则站点 baseurl（须写入 baseurl 字段，不能只放 param）。 */
+    private static void fillPlayRefererMeta(RecommendVo vo, VideoPo item) {
+        if (item == null || vo == null) {
+            return;
+        }
+        String site = item.getBaseurl();
+        vo.setParam(site);
+        vo.setBaseurl(playRefererForItem(item));
+    }
+
+    private static String playRefererForItem(VideoPo item) {
+        String path = item.getPath();
+        if (StringUtils.isNotBlank(path) && path.startsWith("http")) {
+            return path;
+        }
+        return item.getBaseurl();
+    }
+
+    private static final String CURL_UA =
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
+
     private String fetch(String url){
         try {
 //            String httpUrl= "104.160.191.19:5003/scrape?url="+ URLEncoder.encode(url);
 //            return HttpCommonUtil.sendGet(httpUrl,"utf-8");
-            ProcessBuilder processBuilder = new ProcessBuilder("curl", url);
+            ProcessBuilder processBuilder = new ProcessBuilder(
+                    "curl", "-sL", "-A", CURL_UA, url);
             Process process = processBuilder.start();
             BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream()));
             StringBuilder sb = new StringBuilder();
