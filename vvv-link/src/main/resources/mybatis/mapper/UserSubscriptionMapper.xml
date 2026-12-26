@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd" >
+<mapper namespace="com.timeline.vpn.dao.db.UserSubscriptionDao">
+	<resultMap id="UserSubscriptionMap" type="com.timeline.vpn.model.po.UserSubscriptionPo">
+		<id column="id" property="id"/>
+		<result column="purchaseToken" property="purchaseToken"/>
+		<result column="userName" property="userName"/>
+		<result column="accountKey" property="accountKey"/>
+		<result column="productId" property="productId"/>
+		<result column="linkedPurchaseToken" property="linkedPurchaseToken"/>
+		<result column="subscriptionState" property="subscriptionState"/>
+		<result column="expiryTime" property="expiryTime"/>
+		<result column="lastOrderId" property="lastOrderId"/>
+		<result column="acknowledgementState" property="acknowledgementState"/>
+		<result column="pendingSync" property="pendingSync"/>
+		<result column="lastError" property="lastError"/>
+		<result column="createdAt" property="createdAt"/>
+		<result column="updatedAt" property="updatedAt"/>
+	</resultMap>
+
+	<select id="getByToken" resultMap="UserSubscriptionMap">
+		select id, purchaseToken, userName, accountKey, productId, linkedPurchaseToken,
+		       subscriptionState, expiryTime, lastOrderId, acknowledgementState,
+		       pendingSync, lastError, createdAt, updatedAt
+		from vpn.user_subscription
+		where purchaseToken = #{purchaseToken}
+	</select>
+
+	<insert id="touchToken">
+		insert into vpn.user_subscription(purchaseToken, pendingSync, createdAt, updatedAt)
+		values (#{purchaseToken}, 1, now(), now())
+		on duplicate key update updatedAt = now()
+	</insert>
+
+	<update id="bindOwner">
+		update vpn.user_subscription
+		set userName = #{userName},
+		    accountKey = #{accountKey},
+		    productId = ifnull(#{productId}, productId),
+		    updatedAt = now()
+		where purchaseToken = #{purchaseToken}
+		  and (userName is null or userName = '' or userName = #{userName})
+	</update>
+
+	<update id="saveSnapshot">
+		update vpn.user_subscription
+		set productId = ifnull(#{productId}, productId),
+		    linkedPurchaseToken = ifnull(#{linkedPurchaseToken}, linkedPurchaseToken),
+		    subscriptionState = ifnull(#{subscriptionState}, subscriptionState),
+		    expiryTime = ifnull(#{expiryTime}, expiryTime),
+		    lastOrderId = ifnull(#{lastOrderId}, lastOrderId),
+		    acknowledgementState = ifnull(#{acknowledgementState}, acknowledgementState),
+		    pendingSync = #{pendingSync},
+		    lastError = #{lastError},
+		    updatedAt = now()
+		where purchaseToken = #{purchaseToken}
+	</update>
+
+	<select id="listForReconcile" resultMap="UserSubscriptionMap">
+		select id, purchaseToken, userName, accountKey, productId, linkedPurchaseToken,
+		       subscriptionState, expiryTime, lastOrderId, acknowledgementState,
+		       pendingSync, lastError, createdAt, updatedAt
+		from vpn.user_subscription
+		where pendingSync = 1
+		   or subscriptionState in (
+		        'SUBSCRIPTION_STATE_ACTIVE',
+		        'SUBSCRIPTION_STATE_IN_GRACE_PERIOD',
+		        'SUBSCRIPTION_STATE_CANCELED',
+		        'SUBSCRIPTION_STATE_ON_HOLD',
+		        'SUBSCRIPTION_STATE_PAUSED'
+		      )
+		   or (expiryTime is not null and expiryTime &gt; date_sub(now(), interval 2 day))
+		order by pendingSync desc, updatedAt asc
+		limit #{limit}
+	</select>
+
+	<delete id="deleteByUser">
+		delete from vpn.user_subscription where userName = #{userName}
+	</delete>
+</mapper>

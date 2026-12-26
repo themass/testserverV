@@ -36,7 +36,9 @@ public class UserCheckHandlerInterceptor implements HandlerInterceptor {
     @Autowired
     private CacheService cacheService;
     @Autowired
-    private UserDao userDao;    @Override
+    private UserDao userDao;
+
+    @Override
     public boolean preHandle(jakarta.servlet.http.HttpServletRequest request, jakarta.servlet.http.HttpServletResponse response, Object handler)
             throws Exception {
         DevApp app = DevAppContext.get();

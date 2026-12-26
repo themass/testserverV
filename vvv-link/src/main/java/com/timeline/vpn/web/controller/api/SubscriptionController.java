@@ -1,7 +1,6 @@
 package com.timeline.vpn.web.controller.api;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import com.timeline.vpn.Constant;
 import com.timeline.vpn.config.SubscriptionConfig;
 import com.timeline.vpn.model.param.BaseQuery;
 import com.timeline.vpn.model.vo.JsonResult;
@@ -12,6 +11,7 @@ import com.timeline.vpn.web.controller.BaseController;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestMethod;
@@ -58,25 +58,30 @@ public class SubscriptionController extends BaseController {
      * {@code https://<域名>/vvv/api/user/subscription/google/rtdn?key=<subscription.rtdnKey>}。
      * 推送体是 {@code {"message":{"data":"<base64>"}}}，里面只有 purchaseToken；
      * 收到后再查一次 Play API 拿完整状态（Google 官方要求）。
+     *
+     * <p>处理失败返回 5xx，让 Pub/Sub 重试。测试通知或暂时找不到用户时返回 200，
+     * 避免对无法靠重试解决的消息打转；这类 token 会留在账本里等补单任务。
      */
     @RequestMapping(value = "/google/rtdn", method = RequestMethod.POST)
-    public JsonResult rtdn(@RequestParam(value = "key", required = false) String key,
-                            @RequestBody(required = false) String body) {
+    public ResponseEntity<JsonResult> rtdn(@RequestParam(value = "key", required = false) String key,
+                                           @RequestBody(required = false) String body) {
         String expected = subscriptionConfig.getRtdnKey();
         if (expected != null && !expected.isEmpty() && !expected.equals(key)) {
             LOGGER.warn("rtdn: bad key");
-            return new JsonResult(Constant.ResultErrno.ERRNO_PARAM, "bad key");
+            return ResponseEntity.status(403).body(new JsonResult("bad key"));
         }
+        String purchaseToken;
         try {
-            String purchaseToken = extractPurchaseToken(body);
-            if (purchaseToken != null) {
-                subscriptionService.handleRtdn(purchaseToken);
-            }
+            purchaseToken = extractPurchaseToken(body);
         } catch (Exception e) {
+            // 坏包重试也解不开，回 200 避免 Pub/Sub 空转
             LOGGER.error("rtdn: bad payload", e);
+            return ResponseEntity.ok(new JsonResult("ok"));
         }
-        // 永远 200：Pub/Sub 重试对已处理过的通知没有意义
-        return new JsonResult("ok");
+        if (purchaseToken != null && !subscriptionService.handleRtdn(purchaseToken)) {
+            return ResponseEntity.status(500).body(new JsonResult("retry"));
+        }
+        return ResponseEntity.ok(new JsonResult("ok"));
     }
 
     private static String extractPurchaseToken(String body) throws Exception {

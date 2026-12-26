@@ -15,6 +15,8 @@ public class SubscriptionStatusVo {
     private String paidTime;
     private List<PlanVo> plans;
     private String notice;
+    /** 购买时写入 Play 的 obfuscatedAccountId，登录后才有。 */
+    private String accountKey;
 
     public boolean isEnabled() { return enabled; }
     public void setEnabled(boolean enabled) { this.enabled = enabled; }
@@ -30,6 +32,9 @@ public class SubscriptionStatusVo {
 
     public String getNotice() { return notice; }
     public void setNotice(String notice) { this.notice = notice; }
+
+    public String getAccountKey() { return accountKey; }
+    public void setAccountKey(String accountKey) { this.accountKey = accountKey; }
 
     public static class PlanVo {
         private String productId;

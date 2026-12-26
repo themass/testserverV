@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd" >
+<mapper namespace="com.timeline.vpn.dao.db.UserPlayAccountDao">
+	<resultMap id="UserPlayAccountMap" type="com.timeline.vpn.model.po.UserPlayAccountPo">
+		<id column="userName" property="userName"/>
+		<result column="accountKey" property="accountKey"/>
+		<result column="updatedAt" property="updatedAt"/>
+	</resultMap>
+
+	<select id="getByAccountKey" resultMap="UserPlayAccountMap">
+		select userName, accountKey, updatedAt
+		from vpn.user_play_account
+		where accountKey = #{accountKey}
+	</select>
+
+	<insert id="upsert">
+		insert into vpn.user_play_account(userName, accountKey, updatedAt)
+		values (#{userName}, #{accountKey}, now())
+		on duplicate key update
+			accountKey = #{accountKey},
+			updatedAt = now()
+	</insert>
+
+	<delete id="deleteByUser">
+		delete from vpn.user_play_account where userName = #{userName}
+	</delete>
+</mapper>

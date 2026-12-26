@@ -47,6 +47,11 @@ public class SubscriptionConfig {
         return null;
     }
 
+    /** 在售套餐：只保留月付。 */
+    public Plan findMonthlyPlan() {
+        return findPlan("vip_monthly");
+    }
+
     public static class Plan {
         private String productId;
         private String title;

@@ -7,6 +7,8 @@ import com.timeline.vpn.VoBuilder;
 import com.timeline.vpn.dao.db.DevUseinfoDao;
 import com.timeline.vpn.dao.db.RadacctDao;
 import com.timeline.vpn.dao.db.UserDao;
+import com.timeline.vpn.dao.db.UserPlayAccountDao;
+import com.timeline.vpn.dao.db.UserSubscriptionDao;
 import com.timeline.vpn.exception.DataException;
 import com.timeline.vpn.exception.LoginException;
 import com.timeline.vpn.model.form.CustomeAddForm;
@@ -63,6 +65,10 @@ public class UserServiceImpl implements UserService {
     private DevUseinfoDao devInfoDao;
     @Autowired
     private UserDao userDao;
+    @Autowired
+    private UserSubscriptionDao userSubscriptionDao;
+    @Autowired
+    private UserPlayAccountDao userPlayAccountDao;
     @Autowired
     private RadUserCheckService checkService;
     @Autowired
@@ -220,6 +226,8 @@ public class UserServiceImpl implements UserService {
             throw new LoginException(Constant.ResultMsg.RESULT_PWD_ERROR);
         }
         userNodeService.deleteAllByUser(name);
+        userSubscriptionDao.deleteByUser(name);
+        userPlayAccountDao.deleteByUser(name);
         userDao.deleteByName(name);
         cacheService.del(baseQuery.getToken());
         LOGGER.info("账号已删除: " + name);
